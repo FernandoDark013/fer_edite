@@ -6,11 +6,33 @@ export function getBaseHoldTime(settings: ProjectSettings): number {
 }
 
 export function getPhotoHoldTime(photo: PhotoItem | undefined, settings: ProjectSettings): number {
+  if (photo?.mediaType === 'video') {
+    const srcDur = Math.max(0.3, photo.sourceDuration ?? 3);
+    const start = Math.max(0, Math.min(photo.trimStart ?? 0, srcDur - 0.3));
+    const rawEnd =
+      typeof photo.trimEnd === 'number' && photo.trimEnd > start ? photo.trimEnd : srcDur;
+    const end = Math.max(start + 0.3, Math.min(rawEnd, srcDur));
+    const speed = Math.max(0.25, Math.min(4, photo.playbackSpeed ?? 1));
+    return Math.max(0.3, (end - start) / speed);
+  }
   const override = photo?.durationOverride;
-  if (typeof override === 'number' && Number.isFinite(override) && override >= 0.5) {
+  if (typeof override === 'number' && Number.isFinite(override) && override >= 0.4) {
     return override;
   }
   return getBaseHoldTime(settings);
+}
+
+/**
+ * Maps elapsed timeline seconds within a clip to the corresponding source video timestamp.
+ */
+export function getClipSourceTime(photo: PhotoItem, timeInClip: number): number {
+  const srcDur = Math.max(0.3, photo.sourceDuration ?? 0.3);
+  const start = Math.max(0, Math.min(photo.trimStart ?? 0, srcDur - 0.1));
+  const rawEnd =
+    typeof photo.trimEnd === 'number' && photo.trimEnd > start ? photo.trimEnd : srcDur;
+  const end = Math.max(start + 0.1, Math.min(rawEnd, srcDur));
+  const speed = Math.max(0.25, Math.min(4, photo.playbackSpeed ?? 1));
+  return Math.max(start, Math.min(end - 0.02, start + Math.max(0, timeInClip) * speed));
 }
 
 export function getIntroDuration(settings: ProjectSettings): number {
@@ -23,7 +45,7 @@ export function getOutroDuration(settings: ProjectSettings): number {
 
 /**
  * Builds deterministic timeline segments supporting optional Intro card,
- * per-photo hold durations, transitions, and Outro card.
+ * per-photo hold durations, trimmed/speed-adjusted video clips, transitions, and Outro card.
  */
 export function buildTimelineSegments(
   photos: PhotoItem[],
@@ -85,6 +107,16 @@ export function buildTimelineSegments(
 
 export function getTotalDuration(photos: PhotoItem[], settings: ProjectSettings): number {
   return buildTimelineSegments(photos, settings).totalDuration;
+}
+
+export function getClipTimeRange(
+  index: number,
+  photos: PhotoItem[],
+  settings: ProjectSettings
+): TimelineSegment | null {
+  const { segments } = buildTimelineSegments(photos, settings);
+  if (index < 0 || index >= segments.length) return null;
+  return segments[index];
 }
 
 export function getPhotoStartTime(

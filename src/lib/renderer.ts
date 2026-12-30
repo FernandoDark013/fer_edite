@@ -57,6 +57,31 @@ function buildPhotoFilterCss(photo: PhotoItem): string {
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
+function getDrawableSource(photo: PhotoItem): {
+  source: CanvasImageSource;
+  nw: number;
+  nh: number;
+} | null {
+  if (
+    photo.mediaType === 'video' &&
+    photo.videoEl &&
+    photo.videoEl.readyState >= 2 &&
+    photo.videoEl.videoWidth > 0 &&
+    photo.videoEl.videoHeight > 0
+  ) {
+    return {
+      source: photo.videoEl,
+      nw: photo.videoEl.videoWidth,
+      nh: photo.videoEl.videoHeight,
+    };
+  }
+  const img = photo.image;
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!nw || !nh) return null;
+  return { source: img, nw, nh };
+}
+
 function drawImageTransformed(
   ctx: CanvasRenderingContext2D,
   photo: PhotoItem,
@@ -68,12 +93,13 @@ function drawImageTransformed(
   panRatioX = 0,
   forceBlurBg = false
 ): void {
-  const img = photo.image;
-  const nw = img.naturalWidth || img.width;
-  const nh = img.naturalHeight || img.height;
-  if (!nw || !nh || dw <= 0 || dh <= 0) return;
+  const drawable = getDrawableSource(photo);
+  if (!drawable || dw <= 0 || dh <= 0) return;
+  const { source, nw, nh } = drawable;
 
   const adj = photo.adjustments;
+  const cropMul = Math.max(1, (adj.cropZoom ?? 100) / 100);
+  const combinedZoom = Math.max(1, zoom) * cropMul;
   const isRotated90 = adj.rotation === 90 || adj.rotation === 270;
   const effW = isRotated90 ? nh : nw;
   const effH = isRotated90 ? nw : nh;
@@ -88,33 +114,32 @@ function drawImageTransformed(
   ctx.clip();
 
   if (useBlurBg) {
-    // Draw zoomed blurred background so photo fits without cropping
+    // Draw zoomed blurred background so media fits without cropping
     ctx.save();
     ctx.filter = filterStr === 'none' ? 'blur(22px) brightness(0.62)' : `${filterStr} blur(22px) brightness(0.62)`;
     const bgScale = Math.max(dw / effW, dh / effH) * 1.15;
     ctx.translate(dx + dw / 2, dy + dh / 2);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
     if (adj.flipH) ctx.scale(-1, 1);
-    ctx.drawImage(img, (-nw * bgScale) / 2, (-nh * bgScale) / 2, nw * bgScale, nh * bgScale);
+    ctx.drawImage(source, (-nw * bgScale) / 2, (-nh * bgScale) / 2, nw * bgScale, nh * bgScale);
     ctx.restore();
 
     // Draw sharp foreground fitted cleanly inside container
     ctx.save();
     ctx.filter = filterStr;
-    const fgScale = Math.min(dw / effW, dh / effH) * Math.max(1, zoom);
+    const fgScale = Math.min(dw / effW, dh / effH) * combinedZoom;
     ctx.translate(dx + dw / 2, dy + dh / 2);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
     if (adj.flipH) ctx.scale(-1, 1);
-    ctx.drawImage(img, (-nw * fgScale) / 2, (-nh * fgScale) / 2, nw * fgScale, nh * fgScale);
+    ctx.drawImage(source, (-nw * fgScale) / 2, (-nh * fgScale) / 2, nw * fgScale, nh * fgScale);
     ctx.restore();
     ctx.restore();
     return;
   }
 
-  // Standard cover mode respecting focal point, zoom, rotation, flip, and color filters
+  // Standard cover mode respecting focal point, zoom, cropZoom, rotation, flip, and color filters
   ctx.filter = filterStr;
-  const safeZoom = Math.max(1, zoom);
-  let baseScale = Math.max(dw / effW, dh / effH) * safeZoom;
+  let baseScale = Math.max(dw / effW, dh / effH) * combinedZoom;
   const drawW = nw * baseScale;
   const drawH = nh * baseScale;
 
@@ -130,7 +155,7 @@ function drawImageTransformed(
   ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY);
   if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
   if (adj.flipH) ctx.scale(-1, 1);
-  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
 }
 
@@ -933,6 +958,277 @@ function drawSplitStyle(
   }
 }
 
+function drawCinemaStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentB: string,
+  settings: ProjectSettings
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const so = settings.styleOptions;
+  const barH = layout.isLandscape ? layout.height * 0.12 : layout.height * 0.145;
+  const frameY = barH;
+  const frameH = layout.height - barH * 2;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const pan = kbAmount > 0 ? (kbProgress - 0.5) * 0.55 * (slideState.currentPhotoIndex % 2 === 0 ? 1 : -1) : 0;
+
+  ctx.save();
+  ctx.globalAlpha = slideState.inTransition ? 0.45 + 0.55 * Math.abs(slideState.easedProgress - 0.5) * 2 : 1;
+  drawImageTransformed(ctx, photo, 0, frameY, layout.width, frameH, 1 + kbProgress * kbAmount, pan);
+  ctx.restore();
+
+  // Letterbox cinema bars
+  ctx.fillStyle = '#050608';
+  ctx.fillRect(0, 0, layout.width, barH);
+  ctx.fillRect(0, layout.height - barH, layout.width, barH);
+
+  // Subtle hairline frame dividers
+  if (so.borderWidth > 0) {
+    ctx.fillStyle = `${accentB}88`;
+    const lineH = Math.max(1, so.borderWidth * 0.5 * s);
+    ctx.fillRect(0, barH - lineH, layout.width, lineH);
+    ctx.fillRect(0, layout.height - barH, layout.width, lineH);
+  }
+}
+
+function drawNeonFrameStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentA: string,
+  accentB: string,
+  settings: ProjectSettings
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const so = settings.styleOptions;
+  const glowScale = Math.max(0, so.frameGlow / 70);
+  const rad = so.cornerRadius * s;
+  const bw = Math.max(0, so.borderWidth * s);
+
+  const w = layout.isLandscape ? layout.width * 0.72 : layout.width * 0.8;
+  const h = layout.isLandscape ? layout.height * 0.64 : layout.isSquare ? layout.height * 0.64 : layout.height * 0.58;
+  const x = layout.width / 2 - w / 2;
+  const y = layout.stageCenterY - h / 2;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const pulse = 0.82 + Math.sin(t * 3.6) * 0.18;
+
+  ctx.save();
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 46 * s * glowScale * pulse;
+  drawRoundedRect(ctx, x, y, w, h, rad);
+  ctx.fillStyle = '#090b10';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, rad);
+  ctx.clip();
+  drawImageTransformed(ctx, photo, x, y, w, h, 1 + kbProgress * kbAmount);
+  ctx.restore();
+
+  if (bw > 0) {
+    const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+    grad.addColorStop(0, accentB);
+    grad.addColorStop(0.5, accentA);
+    grad.addColorStop(1, accentB);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = Math.max(1.5, bw * 1.2);
+    ctx.shadowColor = accentB;
+    ctx.shadowBlur = 18 * s * glowScale;
+    drawRoundedRect(ctx, x, y, w, h, rad);
+    ctx.stroke();
+  }
+
+  // Animated corner brackets
+  const off = 18 * s;
+  const arm = 48 * s;
+  ctx.shadowColor = accentB;
+  ctx.shadowBlur = 14 * s * glowScale;
+  ctx.strokeStyle = accentB;
+  ctx.lineWidth = Math.max(2, 3.5 * s);
+  ctx.beginPath();
+  // Top-left
+  ctx.moveTo(x - off, y - off + arm); ctx.lineTo(x - off, y - off); ctx.lineTo(x - off + arm, y - off);
+  // Top-right
+  ctx.moveTo(x + w + off - arm, y - off); ctx.lineTo(x + w + off, y - off); ctx.lineTo(x + w + off, y - off + arm);
+  // Bottom-left
+  ctx.moveTo(x - off, y + h + off - arm); ctx.lineTo(x - off, y + h + off); ctx.lineTo(x - off + arm, y + h + off);
+  // Bottom-right
+  ctx.moveTo(x + w + off - arm, y + h + off); ctx.lineTo(x + w + off, y + h + off); ctx.lineTo(x + w + off, y + h + off - arm);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCollageStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentA: string,
+  accentB: string,
+  settings: ProjectSettings
+): void {
+  const total = photos.length;
+  if (total === 0) return;
+  const s = layout.s;
+  const so = settings.styleOptions;
+  const rad = so.cornerRadius * s;
+  const glowScale = Math.max(0, so.frameGlow / 70);
+  const bw = Math.max(0, so.borderWidth * s);
+  const cur = slideState.currentPhotoIndex;
+  const prevIdx = (cur - 1 + total) % total;
+  const nextIdx = (cur + 1) % total;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  const mainW = (layout.isLandscape ? 540 : 580) * s;
+  const mainH = (layout.isLandscape ? 560 : layout.isSquare ? 590 : 740) * s;
+  const subW = mainW * 0.56;
+  const subH = mainH * 0.5;
+  const cx = layout.width / 2;
+  const cy = layout.stageCenterY;
+  const drift = Math.sin(t * 1.4) * 8 * s;
+
+  if (total > 1) {
+    // Back-left card
+    ctx.save();
+    ctx.translate(cx - mainW * 0.42, cy - mainH * 0.16 + drift);
+    ctx.rotate(-0.14);
+    ctx.globalAlpha = 0.72;
+    drawRoundedRect(ctx, -subW / 2, -subH / 2, subW, subH, rad * 0.8);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, photos[prevIdx], -subW / 2, -subH / 2, subW, subH);
+    ctx.restore();
+    ctx.strokeStyle = `${accentA}bb`;
+    ctx.lineWidth = Math.max(1.5, bw * 0.7);
+    drawRoundedRect(ctx, -subW / 2, -subH / 2, subW, subH, rad * 0.8);
+    ctx.stroke();
+    ctx.restore();
+
+    // Back-right card
+    ctx.save();
+    ctx.translate(cx + mainW * 0.42, cy + mainH * 0.16 - drift);
+    ctx.rotate(0.12);
+    ctx.globalAlpha = 0.78;
+    drawRoundedRect(ctx, -subW / 2, -subH / 2, subW, subH, rad * 0.8);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, photos[nextIdx], -subW / 2, -subH / 2, subW, subH);
+    ctx.restore();
+    ctx.strokeStyle = `${accentB}bb`;
+    ctx.lineWidth = Math.max(1.5, bw * 0.7);
+    drawRoundedRect(ctx, -subW / 2, -subH / 2, subW, subH, rad * 0.8);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Hero center shot
+  const active = photos[cur];
+  if (active) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.shadowColor = hexGlow(accentB, 0.5 * glowScale);
+    ctx.shadowBlur = 38 * s * glowScale;
+    drawRoundedRect(ctx, -mainW / 2, -mainH / 2, mainW, mainH, rad);
+    ctx.fillStyle = '#0c0f16';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.save();
+    drawRoundedRect(ctx, -mainW / 2, -mainH / 2, mainW, mainH, rad);
+    ctx.clip();
+    drawImageTransformed(ctx, active, -mainW / 2, -mainH / 2, mainW, mainH, 1 + kbProgress * kbAmount);
+    ctx.restore();
+
+    if (bw > 0) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(2, bw * 1.1);
+      drawRoundedRect(ctx, -mainW / 2, -mainH / 2, mainW, mainH, rad);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawMirrorStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentB: string,
+  settings: ProjectSettings
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const so = settings.styleOptions;
+  const rad = so.cornerRadius * s;
+  const glowScale = Math.max(0, so.frameGlow / 70);
+  const bw = Math.max(0, so.borderWidth * s);
+
+  const w = layout.isLandscape ? layout.width * 0.6 : layout.width * 0.78;
+  const h = layout.isLandscape ? layout.height * 0.52 : layout.isSquare ? layout.height * 0.5 : layout.height * 0.48;
+  const x = layout.width / 2 - w / 2;
+  const y = layout.stageCenterY - h * 0.62;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  // Glossy reflection below hero frame
+  const refH = h * 0.44;
+  const refY = y + h + 14 * s;
+  ctx.save();
+  ctx.beginPath();
+  drawRoundedRect(ctx, x, refY, w, refH, rad);
+  ctx.clip();
+  ctx.globalAlpha = 0.34;
+  ctx.translate(0, refY + h);
+  ctx.scale(1, -1);
+  drawImageTransformed(ctx, photo, x, 0, w, h, 1 + kbProgress * kbAmount);
+  ctx.restore();
+
+  // Fade reflection mask into background
+  const fadeGrad = ctx.createLinearGradient(0, refY, 0, refY + refH);
+  fadeGrad.addColorStop(0, 'rgba(11,13,18,0.18)');
+  fadeGrad.addColorStop(1, 'rgba(11,13,18,0.96)');
+  ctx.fillStyle = fadeGrad;
+  ctx.fillRect(x - 2, refY - 2, w + 4, refH + 4);
+
+  // Main hero frame
+  ctx.save();
+  ctx.shadowColor = hexGlow(accentB, 0.5 * glowScale);
+  ctx.shadowBlur = 36 * s * glowScale;
+  drawRoundedRect(ctx, x, y, w, h, rad);
+  ctx.fillStyle = '#0c0f16';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, rad);
+  ctx.clip();
+  drawImageTransformed(ctx, photo, x, y, w, h, 1 + kbProgress * kbAmount);
+  ctx.restore();
+
+  if (bw > 0) {
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = Math.max(1.5, bw);
+    drawRoundedRect(ctx, x, y, w, h, rad);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // ==================== BRAND, INTRO, OUTRO, CAPTIONS, OVERLAYS ====================
 
 function drawBrandTitle(
@@ -1403,6 +1699,18 @@ export function renderFrameAtTime(
       case 'split':
         drawSplitStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
         break;
+      case 'cinema':
+        drawCinemaStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
+        break;
+      case 'neonframe':
+        drawNeonFrameStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
+        break;
+      case 'collage':
+        drawCollageStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
+        break;
+      case 'mirror':
+        drawMirrorStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
+        break;
       case 'carousel':
       default:
         drawCarouselStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
@@ -1437,19 +1745,22 @@ export function renderFrameAtTime(
 
   drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
 
-  // Subtle depth vignette
-  const vignette = ctx.createRadialGradient(
-    width / 2,
-    height / 2,
-    Math.min(width, height) * 0.34,
-    width / 2,
-    height / 2,
-    Math.max(width, height) * 0.72
-  );
-  vignette.addColorStop(0, 'rgba(0,0,0,0)');
-  vignette.addColorStop(1, 'rgba(0,0,0,0.34)');
-  ctx.fillStyle = vignette;
-  ctx.fillRect(0, 0, width, height);
+  // Subtle depth vignette controlled by styleOptions.vignette
+  const vigAlpha = Math.max(0, Math.min(0.85, (settings.styleOptions?.vignette ?? 34) / 100));
+  if (vigAlpha > 0.01) {
+    const vignette = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      Math.min(width, height) * 0.34,
+      width / 2,
+      height / 2,
+      Math.max(width, height) * 0.72
+    );
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(1, `rgba(0,0,0,${vigAlpha})`);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   return slideState;
 }

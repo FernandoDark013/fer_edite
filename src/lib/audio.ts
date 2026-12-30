@@ -135,3 +135,97 @@ export async function renderMixedAudioBuffer(
 
   return offline.startRendering();
 }
+
+export interface ClipAudioMixEntry {
+  buffer: AudioBuffer;
+  startAt: number; // timeline start seconds
+  duration: number; // timeline play duration seconds
+  sourceStart: number; // trimStart seconds in source buffer
+  playbackSpeed: number;
+  volume: number; // 0..1.5
+}
+
+/**
+ * Renders a combined AudioBuffer containing both the optional background music track
+ * and any unmuted original video-clip audio tracks aligned to the timeline.
+ */
+export async function renderMixedProjectAudio(
+  musicTrack: LoadedAudioTrack | null,
+  musicSettings: AudioSettings,
+  clipEntries: ClipAudioMixEntry[],
+  targetDuration: number
+): Promise<AudioBuffer | null> {
+  const hasMusic = Boolean(musicTrack) && musicSettings.enabled && !musicSettings.muted && musicSettings.volume > 0;
+  const validClips = clipEntries.filter((c) => c.volume > 0.001 && c.duration > 0.05);
+  if (!hasMusic && validClips.length === 0) return null;
+
+  const sampleRate = musicTrack?.buffer.sampleRate ?? validClips[0].buffer.sampleRate ?? 48000;
+  const channels = 2;
+  const totalFrames = Math.max(1, Math.ceil(targetDuration * sampleRate));
+  const offline = new OfflineAudioContext(channels, totalFrames, sampleRate);
+
+  if (hasMusic && musicTrack) {
+    const trimStart = Math.max(0, Math.min(musicSettings.trimStart, musicTrack.duration - 0.1));
+    const trimEnd =
+      musicSettings.trimEnd > trimStart
+        ? Math.min(musicSettings.trimEnd, musicTrack.duration)
+        : musicTrack.duration;
+    const segmentLen = Math.max(0.1, trimEnd - trimStart);
+
+    const gainNode = offline.createGain();
+    const vol = Math.max(0, Math.min(1, musicSettings.volume / 100));
+    const fadeIn = Math.max(0, Math.min(musicSettings.fadeIn, targetDuration * 0.45));
+    const fadeOut = Math.max(0, Math.min(musicSettings.fadeOut, targetDuration * 0.45));
+
+    if (fadeIn > 0.02) {
+      gainNode.gain.setValueAtTime(0.0001, 0);
+      gainNode.gain.linearRampToValueAtTime(vol, fadeIn);
+    } else {
+      gainNode.gain.setValueAtTime(vol, 0);
+    }
+
+    if (fadeOut > 0.02 && targetDuration > fadeOut) {
+      gainNode.gain.setValueAtTime(vol, targetDuration - fadeOut);
+      gainNode.gain.linearRampToValueAtTime(0.0001, targetDuration);
+    }
+
+    gainNode.connect(offline.destination);
+
+    let cursor = 0;
+    while (cursor < targetDuration) {
+      const src = offline.createBufferSource();
+      src.buffer = musicTrack.buffer;
+      src.connect(gainNode);
+      const playLen = Math.min(segmentLen, targetDuration - cursor);
+      src.start(cursor, trimStart, playLen);
+      cursor += playLen;
+      if (!musicSettings.loop) break;
+    }
+  }
+
+  for (const clip of validClips) {
+    const src = offline.createBufferSource();
+    src.buffer = clip.buffer;
+    src.playbackRate.value = Math.max(0.25, Math.min(4, clip.playbackSpeed));
+
+    const gain = offline.createGain();
+    const startT = Math.max(0, Math.min(targetDuration, clip.startAt));
+    const playDur = Math.max(0.05, Math.min(clip.duration, targetDuration - startT));
+    const fade = Math.min(0.04, playDur * 0.2);
+    gain.gain.setValueAtTime(0.0001, startT);
+    gain.gain.linearRampToValueAtTime(clip.volume, startT + fade);
+    gain.gain.setValueAtTime(clip.volume, Math.max(startT + fade, startT + playDur - fade));
+    gain.gain.linearRampToValueAtTime(0.0001, startT + playDur);
+
+    src.connect(gain);
+    gain.connect(offline.destination);
+
+    const srcOffset = Math.max(0, Math.min(clip.sourceStart, Math.max(0, clip.buffer.duration - 0.05)));
+    const srcDur = Math.max(0.05, Math.min(playDur * src.playbackRate.value, clip.buffer.duration - srcOffset));
+    if (srcDur > 0.05) {
+      src.start(startT, srcOffset, srcDur);
+    }
+  }
+
+  return offline.startRendering();
+}

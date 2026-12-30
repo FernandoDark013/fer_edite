@@ -8,7 +8,11 @@ export type VisualStyle =
   | 'cube3d'
   | 'magazine'
   | 'glitch'
-  | 'split';
+  | 'split'
+  | 'cinema'
+  | 'neonframe'
+  | 'collage'
+  | 'mirror';
 
 export type AspectRatio = '9:16' | '1:1' | '16:9';
 
@@ -62,6 +66,15 @@ export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom
 
 export type AudioVisualizerStyle = 'none' | 'bars' | 'pulse';
 
+export type MediaType = 'image' | 'video';
+
+export interface StyleVisualOptions {
+  frameGlow: number; // 0..100
+  cornerRadius: number; // 0..36
+  borderWidth: number; // 0..10
+  vignette: number; // 0..80
+}
+
 export interface PhotoAdjustments {
   filter: PhotoFilterId;
   brightness: number; // 50..160 (default 100)
@@ -72,6 +85,7 @@ export interface PhotoAdjustments {
   fitMode: FitMode;
   focalPoint: FocalPoint;
   transitionIn: TransitionType;
+  cropZoom: number; // 100..200 (default 100)
 }
 
 export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
@@ -84,6 +98,7 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   fitMode: 'cover',
   focalPoint: 'center',
   transitionIn: 'auto',
+  cropZoom: 100,
 };
 
 export interface PhotoItem {
@@ -95,9 +110,27 @@ export interface PhotoItem {
   image: HTMLImageElement;
   naturalWidth: number;
   naturalHeight: number;
-  /** Optional per-photo hold duration override in seconds */
+  /** Optional per-photo hold duration override in seconds (images only) */
   durationOverride?: number;
   adjustments: PhotoAdjustments;
+  /** Media kind: photo (default) or uploaded video clip */
+  mediaType?: MediaType;
+  videoUrl?: string;
+  videoEl?: HTMLVideoElement;
+  /** Full source duration in seconds for video clips */
+  sourceDuration?: number;
+  /** Trim start in seconds inside the source video */
+  trimStart?: number;
+  /** Trim end in seconds inside the source video */
+  trimEnd?: number;
+  /** Playback rate multiplier for video clips (0.5..2) */
+  playbackSpeed?: number;
+  /** Original video audio volume (0..150) */
+  clipVolume?: number;
+  clipMuted?: boolean;
+  keepOriginalAudio?: boolean;
+  /** Optional decoded audio track from the video clip for export mixing */
+  audioBuffer?: AudioBuffer;
 }
 
 export interface TextOverlayItem {
@@ -169,6 +202,7 @@ export interface ProjectSettings {
   projectName: string;
   outroAuthor: string;
   visualStyle: VisualStyle;
+  styleOptions: StyleVisualOptions;
   palette: PaletteId;
   aspectRatio: AspectRatio;
   transitionTime: number;
@@ -231,16 +265,6 @@ export interface ExportProgress {
   message: string;
   fileSizeMB?: string;
   durationSec?: number;
-}
-
-export interface AnalysisItem {
-  id: string;
-  severity: 'critico' | 'medio' | 'melhoria';
-  category: 'bug' | 'arquitetura' | 'ux' | 'performance';
-  title: string;
-  originalRef: string;
-  problem: string;
-  solution: string;
 }
 
 export interface SavedProjectPayload {

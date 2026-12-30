@@ -70,24 +70,40 @@ export const PALETTES: Record<PaletteId, PaletteSpec> = {
   },
 };
 
+export type StyleCategory = 'todos' | 'movimento' | 'editorial' | 'efeitos';
+
 export interface StyleOption {
   id: VisualStyle;
   name: string;
   description: string;
+  category: Exclude<StyleCategory, 'todos'>;
 }
 
-export const STYLE_OPTIONS: StyleOption[] = [
-  { id: 'carousel', name: 'Carrossel 3D', description: 'Órbita em profundidade com destaque frontal.' },
-  { id: 'mosaic', name: 'Mosaico Órbita', description: 'Foto principal com miniaturas orbitando.' },
-  { id: 'polaroid', name: 'Polaroid Flutuante', description: 'Molduras inclinadas com transição suave.' },
-  { id: 'filmstrip', name: 'Film Strip Rolante', description: 'Película contínua com perfurações.' },
-  { id: 'zoomflash', name: 'Zoom Cinematográfico', description: 'Flash suave, anéis de luz e zoom.' },
-  { id: 'blurred', name: 'Fundo Desfocado', description: 'Foto inteira nítida sem corte sobre fundo blur.' },
-  { id: 'cube3d', name: 'Cubo 3D', description: 'Rotação lateral estilo cubo entre slides.' },
-  { id: 'magazine', name: 'Páginas / Revista', description: 'Virada editorial com sombra de lombada.' },
-  { id: 'glitch', name: 'VHS / Glitch', description: 'Aberração RGB e scanlines nas transições.' },
-  { id: 'split', name: 'Tela Dividida', description: 'Painel duplo alternando foto atual e próxima.' },
+export const STYLE_CATEGORIES: { id: StyleCategory; label: string }[] = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'movimento', label: '3D & Movimento' },
+  { id: 'editorial', label: 'Editorial' },
+  { id: 'efeitos', label: 'Retrô & Efeitos' },
 ];
+
+export const STYLE_OPTIONS: StyleOption[] = [
+  { id: 'carousel', name: 'Carrossel 3D', description: 'Órbita em profundidade com destaque frontal.', category: 'movimento' },
+  { id: 'mosaic', name: 'Mosaico Órbita', description: 'Mídia principal com miniaturas orbitando.', category: 'movimento' },
+  { id: 'cube3d', name: 'Cubo 3D', description: 'Rotação lateral estilo cubo entre clipes.', category: 'movimento' },
+  { id: 'mirror', name: 'Reflexo Espelhado', description: 'Destaque central com reflexo suave abaixo.', category: 'movimento' },
+  { id: 'cinema', name: 'Cinema Widescreen', description: 'Barras letterbox de filme e enquadramento amplo.', category: 'editorial' },
+  { id: 'polaroid', name: 'Polaroid Flutuante', description: 'Molduras inclinadas com transição suave.', category: 'editorial' },
+  { id: 'magazine', name: 'Páginas / Revista', description: 'Virada editorial com sombra de lombada.', category: 'editorial' },
+  { id: 'collage', name: 'Colagem Editorial', description: 'Camadas assimétricas com prévia dos clipes.', category: 'editorial' },
+  { id: 'split', name: 'Tela Dividida', description: 'Painel duplo alternando clipe atual e próximo.', category: 'editorial' },
+  { id: 'blurred', name: 'Fundo Desfocado', description: 'Mídia inteira nítida sobre fundo blur.', category: 'editorial' },
+  { id: 'filmstrip', name: 'Film Strip Rolante', description: 'Película contínua com perfurações.', category: 'efeitos' },
+  { id: 'zoomflash', name: 'Zoom Cinematográfico', description: 'Flash suave, anéis de luz e zoom.', category: 'efeitos' },
+  { id: 'neonframe', name: 'Moldura Neon', description: 'Cantoneiras luminosas com brilho duplo pulsante.', category: 'efeitos' },
+  { id: 'glitch', name: 'VHS / Glitch', description: 'Aberração RGB e scanlines nas transições.', category: 'efeitos' },
+];
+
+export const VIDEO_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export const PHOTO_FILTERS: { id: PhotoFilterId; label: string; css: string }[] = [
   { id: 'none', label: 'Original', css: '' },
@@ -163,6 +179,12 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   projectName: 'UrsinhO_ArTs-',
   outroAuthor: 'Fernando Dark',
   visualStyle: 'carousel',
+  styleOptions: {
+    frameGlow: 70,
+    cornerRadius: 20,
+    borderWidth: 3,
+    vignette: 34,
+  },
   palette: 'neon',
   aspectRatio: '9:16',
   transitionTime: 0.5,

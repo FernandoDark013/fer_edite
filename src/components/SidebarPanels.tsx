@@ -1,11 +1,13 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Copy,
+  Film,
   FlipHorizontal,
   Music,
   Plus,
   RotateCcw,
   RotateCw,
+  Scissors,
   Trash2,
   Upload,
   Volume2,
@@ -23,6 +25,7 @@ import type {
   PhotoAdjustments,
   PhotoItem,
   ProjectSettings,
+  StyleVisualOptions,
   TextOverlayItem,
   TransitionType,
   VisualStyle,
@@ -36,11 +39,15 @@ import {
   PALETTES,
   PHOTO_FILTERS,
   QUICK_EMOJIS,
+  STYLE_CATEGORIES,
   STYLE_OPTIONS,
+  type StyleCategory,
   TRANSITION_OPTIONS,
   TRANSITION_TYPE_OPTIONS,
+  VIDEO_SPEED_OPTIONS,
 } from '../lib/palettes';
-import { getBaseHoldTime } from '../lib/timeline';
+import { getBaseHoldTime, getPhotoHoldTime } from '../lib/timeline';
+import { StylePreviewThumb } from './StylePreviewThumb';
 
 export type SidebarTab = 'estilo' | 'foto' | 'texto' | 'efeitos' | 'audio';
 
@@ -54,6 +61,8 @@ interface SidebarPanelsProps {
   onUpdatePhotoCaption: (index: number, caption: string) => void;
   onUpdatePhotoDuration: (index: number, duration: number | undefined) => void;
   onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
+  onUpdateClipProps: (index: number, patch: Partial<PhotoItem>) => void;
+  onSplitClipAtPlayhead: () => void;
   onDuplicatePhoto: (index: number) => void;
   onUploadBgImage: (file: File) => void;
   onUploadWatermark: (file: File) => void;
@@ -75,6 +84,8 @@ export function SidebarPanels({
   onUpdatePhotoCaption,
   onUpdatePhotoDuration,
   onUpdatePhotoAdjustments,
+  onUpdateClipProps,
+  onSplitClipAtPlayhead,
   onDuplicatePhoto,
   onUploadBgImage,
   onUploadWatermark,
@@ -88,6 +99,11 @@ export function SidebarPanels({
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const [styleCategory, setStyleCategory] = useState<StyleCategory>('todos');
+
+  const updateStyleOpt = (patch: Partial<StyleVisualOptions>) => {
+    onSettingsChange({ styleOptions: { ...settings.styleOptions, ...patch } });
+  };
 
   const toggleEffect = (id: EffectId) => {
     const exists = settings.effects.includes(id);
@@ -128,30 +144,102 @@ export function SidebarPanels({
   };
 
   if (tab === 'estilo') {
+    const activePalette = PALETTES[settings.palette];
+    const filteredStyles =
+      styleCategory === 'todos'
+        ? STYLE_OPTIONS
+        : STYLE_OPTIONS.filter((s) => s.category === styleCategory);
+    const so = settings.styleOptions;
+
     return (
       <div className="divide-y divide-[#1C212D]">
-        <section className="space-y-2.5 p-4">
-          <h2 className="text-xs font-semibold text-[#9DA7B8]">Estilo visual ({STYLE_OPTIONS.length})</h2>
-          <div className="space-y-1">
-            {STYLE_OPTIONS.map((style) => {
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">
+              Estilo visual ({filteredStyles.length})
+            </h2>
+            <span className="truncate text-[11px] text-cyan-300">
+              {STYLE_OPTIONS.find((s) => s.id === settings.visualStyle)?.name}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {STYLE_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setStyleCategory(cat.id)}
+                className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  styleCategory === cat.id
+                    ? 'bg-[#22293A] text-white'
+                    : 'text-[#8B95A7] hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {filteredStyles.map((style) => {
               const active = settings.visualStyle === style.id;
               return (
                 <button
                   key={style.id}
                   onClick={() => onSettingsChange({ visualStyle: style.id as VisualStyle })}
                   title={style.description}
-                  className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
-                    active ? 'bg-[#1E2536] text-white' : 'text-[#9DA7B8] hover:bg-[#171B26] hover:text-[#D8DEE9]'
+                  className={`group flex flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-colors ${
+                    active
+                      ? 'border-cyan-400 bg-[#182131] text-white'
+                      : 'border-[#222836] bg-[#131722] text-[#A8B1C2] hover:border-[#3A4560] hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium">{style.name}</span>
-                    {active && <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" aria-hidden="true" />}
-                  </div>
+                  <StylePreviewThumb styleId={style.id} palette={activePalette} />
+                  <span className="truncate px-0.5 text-[11px] font-medium">{style.name}</span>
                 </button>
               );
             })}
           </div>
+        </section>
+
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Ajustes do estilo</h2>
+            <button
+              onClick={() =>
+                updateStyleOpt({ frameGlow: 70, cornerRadius: 20, borderWidth: 3, vignette: 34 })
+              }
+              title="Restaurar padrão"
+              className="rounded p-1 text-[#8B95A7] hover:bg-[#1C2230] hover:text-white"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+          </div>
+          {(
+            [
+              ['frameGlow', 'Brilho da moldura', 0, 100, '%'],
+              ['cornerRadius', 'Cantos arredondados', 0, 36, 'px'],
+              ['borderWidth', 'Espessura da borda', 0, 10, 'px'],
+              ['vignette', 'Vinheta de borda', 0, 80, '%'],
+            ] as const
+          ).map(([key, label, min, max, unit]) => (
+            <div key={key} className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">{label}</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">
+                  {so[key]}
+                  {unit}
+                </span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={min}
+                max={max}
+                value={so[key]}
+                onChange={(e) => updateStyleOpt({ [key]: parseInt(e.target.value, 10) })}
+              />
+            </div>
+          ))}
         </section>
 
         <section className="space-y-3.5 p-4">
@@ -348,39 +436,59 @@ export function SidebarPanels({
     if (!selectedPhoto) {
       return (
         <div className="p-6 text-center text-xs text-[#8B95A7]">
-          Selecione ou importe uma foto na timeline para ajustar filtros, brilho, recorte e transição.
+          Selecione ou importe uma foto ou vídeo na timeline para cortar, ajustar velocidade, filtros e transições.
         </div>
       );
     }
 
     const adj = selectedPhoto.adjustments;
     const baseHold = getBaseHoldTime(settings);
+    const isVideo = selectedPhoto.mediaType === 'video';
+    const srcDur = Math.max(0.4, selectedPhoto.sourceDuration ?? 0.4);
+    const trimStart = Math.max(0, Math.min(selectedPhoto.trimStart ?? 0, srcDur - 0.3));
+    const trimEnd = Math.max(trimStart + 0.3, Math.min(selectedPhoto.trimEnd ?? srcDur, srcDur));
+    const clipSpeed = selectedPhoto.playbackSpeed ?? 1;
+    const clipVol = selectedPhoto.clipVolume ?? 100;
+    const keepAudio = selectedPhoto.keepOriginalAudio ?? true;
+    const effectiveDur = getPhotoHoldTime(selectedPhoto, settings);
 
     return (
       <div className="divide-y divide-[#1C212D]">
         <section className="space-y-3 p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-mono text-xs font-semibold tabular-nums text-white">
-              Foto {selectedIndex + 1} / {photoCount}
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-white">
+              {isVideo && <Film className="h-3.5 w-3.5 text-cyan-400" />}
+              {isVideo ? 'Vídeo' : 'Foto'} {selectedIndex + 1} / {photoCount}
             </h2>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => onDuplicatePhoto(selectedIndex)}
-                title="Duplicar foto"
+                onClick={onSplitClipAtPlayhead}
+                title="Dividir clipe no cursor (S)"
                 className="inline-flex items-center gap-1 rounded-md bg-[#171B26] px-2 py-1 text-[11px] text-[#C6CEDB] hover:bg-[#22293A]"
               >
+                <Scissors className="h-3 w-3" />
+                Dividir
+              </button>
+              <button
+                onClick={() => onDuplicatePhoto(selectedIndex)}
+                title="Duplicar clipe"
+                className="rounded-md bg-[#171B26] p-1.5 text-[#8B95A7] hover:bg-[#22293A] hover:text-white"
+              >
                 <Copy className="h-3 w-3" />
-                Duplicar
               </button>
               <button
                 onClick={() => onUpdatePhotoAdjustments(selectedIndex, { ...DEFAULT_PHOTO_ADJUSTMENTS })}
-                title="Resetar ajustes"
+                title="Resetar ajustes visuais"
                 className="rounded-md bg-[#171B26] p-1.5 text-[#8B95A7] hover:bg-[#22293A] hover:text-white"
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
             </div>
           </div>
+
+          <p className="truncate font-mono text-[11px] tabular-nums text-[#7E8799]">
+            {selectedPhoto.naturalWidth}×{selectedPhoto.naturalHeight} · {effectiveDur.toFixed(1)}s na timeline
+          </p>
 
           <div>
             <label className="mb-1 block text-xs text-[#8B95A7]">Legenda</label>
@@ -389,32 +497,51 @@ export function SidebarPanels({
               maxLength={120}
               value={selectedPhoto.caption}
               onChange={(e) => onUpdatePhotoCaption(selectedIndex, e.target.value)}
-              placeholder="Escreva a legenda desta foto..."
+              placeholder={isVideo ? 'Escreva a legenda deste vídeo...' : 'Escreva a legenda desta foto...'}
               className="w-full resize-none rounded-lg border border-[#252B3A] bg-[#0B0D12] px-3 py-2 text-xs text-white placeholder-[#555E70] outline-none focus:border-cyan-400"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-xs text-[#8B95A7]">Duração</label>
-              <select
-                value={selectedPhoto.durationOverride ?? 'default'}
-                onChange={(e) =>
-                  onUpdatePhotoDuration(
-                    selectedIndex,
-                    e.target.value === 'default' ? undefined : parseFloat(e.target.value)
-                  )
-                }
-                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-400"
-              >
-                <option value="default">Padrão ({baseHold}s)</option>
-                {[1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0].map((s) => (
-                  <option key={s} value={s}>
-                    {s.toFixed(1)}s
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!isVideo ? (
+              <div>
+                <label className="mb-1 block text-xs text-[#8B95A7]">Duração</label>
+                <select
+                  value={selectedPhoto.durationOverride ?? 'default'}
+                  onChange={(e) =>
+                    onUpdatePhotoDuration(
+                      selectedIndex,
+                      e.target.value === 'default' ? undefined : parseFloat(e.target.value)
+                    )
+                  }
+                  className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-400"
+                >
+                  <option value="default">Padrão ({baseHold}s)</option>
+                  {[1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0].map((s) => (
+                    <option key={s} value={s}>
+                      {s.toFixed(1)}s
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1 block text-xs text-[#8B95A7]">Velocidade</label>
+                <select
+                  value={clipSpeed}
+                  onChange={(e) =>
+                    onUpdateClipProps(selectedIndex, { playbackSpeed: parseFloat(e.target.value) })
+                  }
+                  className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-400"
+                >
+                  {VIDEO_SPEED_OPTIONS.map((sp) => (
+                    <option key={sp} value={sp}>
+                      {sp}x
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div>
               <label className="mb-1 block text-xs text-[#8B95A7]">Transição entrada</label>
@@ -434,6 +561,112 @@ export function SidebarPanels({
             </div>
           </div>
         </section>
+
+        {isVideo && (
+          <section className="space-y-3 p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-[#9DA7B8]">Corte de vídeo (Trim)</h2>
+              <button
+                onClick={() => onUpdateClipProps(selectedIndex, { trimStart: 0, trimEnd: srcDur })}
+                title="Remover cortes"
+                className="text-[11px] text-cyan-400 hover:text-cyan-300"
+              >
+                Restaurar
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">Início</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">{trimStart.toFixed(1)}s</span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={0}
+                max={Math.max(0, srcDur - 0.3)}
+                step={0.1}
+                value={trimStart}
+                onChange={(e) => {
+                  const nextStart = parseFloat(e.target.value);
+                  onUpdateClipProps(selectedIndex, {
+                    trimStart: Math.min(nextStart, trimEnd - 0.3),
+                  });
+                }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">Fim</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">
+                  {trimEnd.toFixed(1)}s / {srcDur.toFixed(1)}s
+                </span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={0.3}
+                max={srcDur}
+                step={0.1}
+                value={trimEnd}
+                onChange={(e) => {
+                  const nextEnd = parseFloat(e.target.value);
+                  onUpdateClipProps(selectedIndex, {
+                    trimEnd: Math.max(nextEnd, trimStart + 0.3),
+                  });
+                }}
+              />
+            </div>
+
+            <div className="space-y-2 border-t border-[#1D2230] pt-3">
+              <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+                <span>Áudio original do clipe</span>
+                <input
+                  type="checkbox"
+                  checked={keepAudio}
+                  onChange={(e) =>
+                    onUpdateClipProps(selectedIndex, { keepOriginalAudio: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-cyan-400"
+                />
+              </label>
+
+              {keepAudio && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() =>
+                      onUpdateClipProps(selectedIndex, { clipMuted: !selectedPhoto.clipMuted })
+                    }
+                    className="rounded p-1 text-[#C6CEDB] hover:bg-[#22293A]"
+                  >
+                    {selectedPhoto.clipMuted ? (
+                      <VolumeX className="h-4 w-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    className="studio-slider flex-1"
+                    min={0}
+                    max={150}
+                    value={clipVol}
+                    onChange={(e) =>
+                      onUpdateClipProps(selectedIndex, {
+                        clipVolume: parseInt(e.target.value, 10),
+                        clipMuted: false,
+                      })
+                    }
+                  />
+                  <span className="w-10 text-right font-mono text-xs tabular-nums text-[#8B95A7]">
+                    {clipVol}%
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         <section className="space-y-2.5 p-4">
           <h2 className="text-xs font-semibold text-[#9DA7B8]">Filtros prontos</h2>
@@ -482,6 +715,24 @@ export function SidebarPanels({
 
         <section className="space-y-3 p-4">
           <h2 className="text-xs font-semibold text-[#9DA7B8]">Enquadramento e orientação</h2>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#C6CEDB]">Zoom / Recorte</span>
+              <span className="font-mono tabular-nums text-[#8B95A7]">{adj.cropZoom ?? 100}%</span>
+            </div>
+            <input
+              type="range"
+              className="studio-slider w-full"
+              min={100}
+              max={200}
+              value={adj.cropZoom ?? 100}
+              onChange={(e) =>
+                onUpdatePhotoAdjustments(selectedIndex, { cropZoom: parseInt(e.target.value, 10) })
+              }
+            />
+          </div>
+
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
             <button
               onClick={() => onUpdatePhotoAdjustments(selectedIndex, { fitMode: 'cover' })}

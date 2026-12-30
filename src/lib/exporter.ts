@@ -12,10 +12,97 @@ import type {
   PhotoItem,
   ProjectSettings,
 } from '../types/editor';
-import { renderMixedAudioBuffer } from './audio';
+import { type ClipAudioMixEntry, renderMixedProjectAudio } from './audio';
 import { getCanvasDimensions } from './palettes';
 import { type RenderAssets, renderFrameAtTime } from './renderer';
-import { getTotalDuration } from './timeline';
+import { buildTimelineSegments, getClipSourceTime, getSlideState, getTotalDuration } from './timeline';
+
+function seekVideoForFrame(video: HTMLVideoElement, targetSec: number): Promise<void> {
+  return new Promise((resolve) => {
+    const dur = video.duration || 0;
+    const clamped = Math.max(0, Math.min(targetSec, Math.max(0, dur - 0.02)));
+    if (Math.abs(video.currentTime - clamped) < 0.025 && video.readyState >= 2) {
+      resolve();
+      return;
+    }
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      resolve();
+    };
+    const timer = window.setTimeout(done, 450);
+    video.addEventListener(
+      'seeked',
+      () => {
+        window.clearTimeout(timer);
+        done();
+      },
+      { once: true }
+    );
+    try {
+      video.pause();
+      video.currentTime = clamped;
+    } catch {
+      window.clearTimeout(timer);
+      done();
+    }
+  });
+}
+
+async function syncVideosAtTime(
+  photos: PhotoItem[],
+  settings: ProjectSettings,
+  t: number
+): Promise<void> {
+  const hasAnyVideo = photos.some((p) => p.mediaType === 'video' && p.videoEl);
+  if (!hasAnyVideo) return;
+  const state = getSlideState(t, photos, settings);
+  if (state.isIntro || state.isOutro) return;
+
+  const jobs: Promise<void>[] = [];
+  const active = photos[state.currentPhotoIndex];
+  if (active?.mediaType === 'video' && active.videoEl) {
+    jobs.push(seekVideoForFrame(active.videoEl, getClipSourceTime(active, state.timeInPhoto)));
+  }
+  if (state.inTransition) {
+    const fromClip = photos[state.fromIndex];
+    if (fromClip?.mediaType === 'video' && fromClip.videoEl && state.fromIndex !== state.currentPhotoIndex) {
+      const endLocal = getClipSourceTime(fromClip, Math.max(0, fromClip.sourceDuration ?? 0));
+      jobs.push(seekVideoForFrame(fromClip.videoEl, endLocal));
+    }
+    const toClip = photos[state.toIndex];
+    if (toClip?.mediaType === 'video' && toClip.videoEl && state.toIndex !== state.currentPhotoIndex) {
+      jobs.push(seekVideoForFrame(toClip.videoEl, getClipSourceTime(toClip, 0)));
+    }
+  }
+  if (jobs.length > 0) await Promise.all(jobs);
+}
+
+function buildClipAudioEntries(photos: PhotoItem[], settings: ProjectSettings): ClipAudioMixEntry[] {
+  const { segments } = buildTimelineSegments(photos, settings);
+  const entries: ClipAudioMixEntry[] = [];
+  for (const seg of segments) {
+    const clip = photos[seg.photoIndex];
+    if (
+      clip?.mediaType === 'video' &&
+      clip.audioBuffer &&
+      (clip.keepOriginalAudio ?? true) &&
+      !clip.clipMuted &&
+      (clip.clipVolume ?? 100) > 0
+    ) {
+      entries.push({
+        buffer: clip.audioBuffer,
+        startAt: seg.holdStart,
+        duration: seg.holdDuration,
+        sourceStart: clip.trimStart ?? 0,
+        playbackSpeed: clip.playbackSpeed ?? 1,
+        volume: Math.max(0, Math.min(1.5, (clip.clipVolume ?? 100) / 100)),
+      });
+    }
+  }
+  return entries;
+}
 
 export function isMp4ExportSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
@@ -96,11 +183,11 @@ export async function exportVideo(
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
   const bitrate = computeBitrate(width, height, config.quality);
   const baseName = `${sanitizeFileName(settings.projectName || settings.brandTitle)}-${settings.visualStyle}-${settings.aspectRatio.replace(':', 'x')}`;
+  const clipAudioEntries = buildClipAudioEntries(photos, settings);
   const hasAudio =
     config.includeAudio &&
-    Boolean(assets.audioTrack) &&
-    settings.audio.enabled &&
-    !settings.audio.muted;
+    ((Boolean(assets.audioTrack) && settings.audio.enabled && !settings.audio.muted) ||
+      clipAudioEntries.length > 0);
 
   if (config.format === 'mp4' && isMp4ExportSupported()) {
     await exportMp4WithMediabunny({
@@ -192,13 +279,21 @@ async function exportMp4WithMediabunny(args: InternalExportArgs): Promise<void> 
 
   let audioSource: AudioBufferSource | null = null;
   let mixedAudio: AudioBuffer | null = null;
-  if (hasAudio && assets.audioTrack) {
+  const clipAudioEntries = hasAudio ? buildClipAudioEntries(photos, settings) : [];
+  if (hasAudio) {
     try {
       const aacOk = await canEncodeAudio('aac');
       if (aacOk) {
-        mixedAudio = await renderMixedAudioBuffer(assets.audioTrack, settings.audio, duration);
-        audioSource = new AudioBufferSource({ codec: 'aac', bitrate: 128_000 });
-        output.addAudioTrack(audioSource);
+        mixedAudio = await renderMixedProjectAudio(
+          assets.audioTrack ?? null,
+          settings.audio,
+          clipAudioEntries,
+          duration
+        );
+        if (mixedAudio) {
+          audioSource = new AudioBufferSource({ codec: 'aac', bitrate: 128_000 });
+          output.addAudioTrack(audioSource);
+        }
       }
     } catch (err) {
       console.warn('Áudio AAC indisponível neste navegador, exportando sem áudio:', err);
@@ -226,6 +321,7 @@ async function exportMp4WithMediabunny(args: InternalExportArgs): Promise<void> 
       }
 
       const t = frame / fps;
+      await syncVideosAtTime(photos, settings, t);
       renderFrameAtTime(ctx, width, height, t, photos, settings, assets);
       await videoSource.add(t, 1 / fps);
 
@@ -300,19 +396,27 @@ async function exportWebmWithMediaRecorder(args: InternalExportArgs): Promise<vo
   let audioSrc: AudioBufferSourceNode | null = null;
   let combinedStream: MediaStream = canvasStream;
 
-  if (hasAudio && assets.audioTrack) {
+  const clipAudioEntries = hasAudio ? buildClipAudioEntries(photos, settings) : [];
+  if (hasAudio) {
     try {
-      const mixed = await renderMixedAudioBuffer(assets.audioTrack, settings.audio, duration);
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      audioCtx = new AudioCtx();
-      const dest = audioCtx.createMediaStreamDestination();
-      audioSrc = audioCtx.createBufferSource();
-      audioSrc.buffer = mixed;
-      audioSrc.connect(dest);
-      combinedStream = new MediaStream([
-        ...canvasStream.getVideoTracks(),
-        ...dest.stream.getAudioTracks(),
-      ]);
+      const mixed = await renderMixedProjectAudio(
+        assets.audioTrack ?? null,
+        settings.audio,
+        clipAudioEntries,
+        duration
+      );
+      if (mixed) {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioCtx = new AudioCtx();
+        const dest = audioCtx.createMediaStreamDestination();
+        audioSrc = audioCtx.createBufferSource();
+        audioSrc.buffer = mixed;
+        audioSrc.connect(dest);
+        combinedStream = new MediaStream([
+          ...canvasStream.getVideoTracks(),
+          ...dest.stream.getAudioTracks(),
+        ]);
+      }
     } catch {
       combinedStream = canvasStream;
     }
@@ -359,6 +463,7 @@ async function exportWebmWithMediaRecorder(args: InternalExportArgs): Promise<vo
     }
 
     const t = frame / fps;
+    await syncVideosAtTime(photos, settings, t);
     renderFrameAtTime(ctx, width, height, t, photos, settings, assets);
     onProgress({
       status: 'rendering',

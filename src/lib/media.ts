@@ -81,6 +81,179 @@ export async function fileToDataUrl(file: File, maxDim = 1280): Promise<string> 
   }
 }
 
+export function isVideoFile(file: File): boolean {
+  return (
+    file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)
+  );
+}
+
+function createVideoElement(src: string, label: string): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.crossOrigin = 'anonymous';
+    let settled = false;
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`Tempo esgotado ao carregar vídeo "${label}".`));
+    }, 20000);
+
+    const onReady = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
+        reject(new Error(`Vídeo inválido ou vazio: "${label}".`));
+        return;
+      }
+      resolve(video);
+    };
+
+    video.onloadeddata = onReady;
+    video.onloadedmetadata = () => {
+      if (video.readyState >= 2) onReady();
+    };
+    video.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error(`Formato de vídeo não suportado: "${label}".`));
+    };
+
+    video.src = src;
+    video.load();
+  });
+}
+
+function seekVideoElement(video: HTMLVideoElement, timeSec: number): Promise<void> {
+  return new Promise((resolve) => {
+    const clamped = Math.max(0, Math.min(timeSec, Math.max(0, (video.duration || 0) - 0.02)));
+    if (Math.abs(video.currentTime - clamped) < 0.02 && video.readyState >= 2) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      video.removeEventListener('seeked', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 2500);
+    video.addEventListener('seeked', () => {
+      window.clearTimeout(timer);
+      finish();
+    }, { once: true });
+    try {
+      video.currentTime = clamped;
+    } catch {
+      window.clearTimeout(timer);
+      finish();
+    }
+  });
+}
+
+async function captureVideoSnapshot(
+  video: HTMLVideoElement,
+  timeSec: number,
+  maxDim = 1080
+): Promise<{ imageUrl: string; thumbUrl: string; image: HTMLImageElement }> {
+  await seekVideoElement(video, timeSec);
+  const vw = video.videoWidth || 640;
+  const vh = video.videoHeight || 360;
+  const scale = Math.max(vw, vh) > maxDim ? maxDim / Math.max(vw, vh) : 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(vw * scale));
+  canvas.height = Math.max(1, Math.round(vh * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Contexto Canvas 2D indisponível.');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+  const mainBlob = await canvasToBlob(canvas, 'image/jpeg', 0.85);
+  const imageUrl = URL.createObjectURL(mainBlob);
+  const image = await loadImageElement(imageUrl, 'frame');
+
+  const thumbScale = THUMB_SIZE / Math.min(vw, vh);
+  const thumbCanvas = document.createElement('canvas');
+  thumbCanvas.width = Math.max(1, Math.round(vw * thumbScale));
+  thumbCanvas.height = Math.max(1, Math.round(vh * thumbScale));
+  const tCtx = thumbCanvas.getContext('2d');
+  let thumbUrl = imageUrl;
+  if (tCtx) {
+    tCtx.drawImage(video, 0, 0, thumbCanvas.width, thumbCanvas.height);
+    const tBlob = await canvasToBlob(thumbCanvas, 'image/jpeg', 0.78);
+    thumbUrl = URL.createObjectURL(tBlob);
+  }
+  return { imageUrl, thumbUrl, image };
+}
+
+async function tryDecodeVideoAudio(file: File): Promise<AudioBuffer | undefined> {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return undefined;
+    const arrayBuffer = await file.arrayBuffer();
+    const ctx = new AudioCtx();
+    try {
+      return await ctx.decodeAudioData(arrayBuffer);
+    } finally {
+      await ctx.close().catch(() => undefined);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+export async function processVideoFile(file: File): Promise<PhotoItem> {
+  const videoUrl = URL.createObjectURL(file);
+  try {
+    const videoEl = await createVideoElement(videoUrl, file.name);
+    const duration = Math.max(0.4, videoEl.duration);
+    const snapTime = Math.min(0.25, duration * 0.1);
+    const { imageUrl, thumbUrl, image } = await captureVideoSnapshot(videoEl, snapTime);
+    const audioBuffer = await tryDecodeVideoAudio(file);
+    const baseName = file.name.replace(/\.[^/.]+$/, '').trim() || 'Vídeo';
+
+    return {
+      id: createId(),
+      name: baseName,
+      caption: '',
+      thumbUrl,
+      imageUrl,
+      image,
+      naturalWidth: videoEl.videoWidth,
+      naturalHeight: videoEl.videoHeight,
+      adjustments: { ...DEFAULT_PHOTO_ADJUSTMENTS },
+      mediaType: 'video',
+      videoUrl,
+      videoEl,
+      sourceDuration: duration,
+      trimStart: 0,
+      trimEnd: duration,
+      playbackSpeed: 1,
+      clipVolume: 100,
+      clipMuted: false,
+      keepOriginalAudio: true,
+      audioBuffer,
+    };
+  } catch (err) {
+    URL.revokeObjectURL(videoUrl);
+    throw err;
+  }
+}
+
+export async function processMediaFile(file: File): Promise<PhotoItem> {
+  if (isVideoFile(file)) {
+    return processVideoFile(file);
+  }
+  return processImageFile(file);
+}
+
 export async function processImageFile(file: File): Promise<PhotoItem> {
   const tempUrl = URL.createObjectURL(file);
   try {
@@ -129,6 +302,7 @@ export async function processImageFile(file: File): Promise<PhotoItem> {
       naturalWidth: optimizedImg.naturalWidth,
       naturalHeight: optimizedImg.naturalHeight,
       adjustments: { ...DEFAULT_PHOTO_ADJUSTMENTS },
+      mediaType: 'image',
     };
   } finally {
     URL.revokeObjectURL(tempUrl);
@@ -148,6 +322,15 @@ export async function duplicatePhotoItem(photo: PhotoItem): Promise<PhotoItem> {
     thumbUrl = URL.createObjectURL(tBlob);
   }
 
+  let videoUrl: string | undefined;
+  let videoEl: HTMLVideoElement | undefined;
+  if (photo.mediaType === 'video' && photo.videoUrl) {
+    const vResp = await fetch(photo.videoUrl);
+    const vBlob = await vResp.blob();
+    videoUrl = URL.createObjectURL(vBlob);
+    videoEl = await createVideoElement(videoUrl, photo.name);
+  }
+
   return {
     ...photo,
     id: createId(),
@@ -155,11 +338,84 @@ export async function duplicatePhotoItem(photo: PhotoItem): Promise<PhotoItem> {
     imageUrl,
     thumbUrl,
     image,
+    videoUrl,
+    videoEl,
     adjustments: { ...photo.adjustments },
   };
 }
 
+/**
+ * Splits either a video clip (by source trim range) or a photo (by hold duration)
+ * at the given elapsed local timeline seconds.
+ */
+export async function splitMediaItemAtLocalTime(
+  item: PhotoItem,
+  localTimeSec: number,
+  currentHoldDuration: number
+): Promise<[PhotoItem, PhotoItem]> {
+  if (item.mediaType === 'video' && item.videoUrl) {
+    const srcDur = Math.max(0.6, item.sourceDuration ?? 0.6);
+    const trimStart = Math.max(0, Math.min(item.trimStart ?? 0, srcDur - 0.6));
+    const trimEnd = Math.max(trimStart + 0.6, Math.min(item.trimEnd ?? srcDur, srcDur));
+    const speed = Math.max(0.25, Math.min(4, item.playbackSpeed ?? 1));
+    const splitSrc = Math.max(trimStart + 0.3, Math.min(trimEnd - 0.3, trimStart + localTimeSec * speed));
+
+    const second = await duplicatePhotoItem(item);
+    let secondSnap: { imageUrl: string; thumbUrl: string; image: HTMLImageElement } | null = null;
+    if (second.videoEl) {
+      try {
+        secondSnap = await captureVideoSnapshot(second.videoEl, splitSrc);
+      } catch {
+        secondSnap = null;
+      }
+    }
+
+    const partA: PhotoItem = {
+      ...item,
+      trimStart,
+      trimEnd: splitSrc,
+      adjustments: { ...item.adjustments },
+    };
+    const partB: PhotoItem = {
+      ...second,
+      name: `${item.name.replace(/ \(parte \d+\)$/i, '')} (parte 2)`,
+      trimStart: splitSrc,
+      trimEnd,
+      ...(secondSnap ? secondSnap : {}),
+      adjustments: { ...item.adjustments },
+    };
+    return [partA, partB];
+  }
+
+  const clampedSplit = Math.max(0.4, Math.min(currentHoldDuration - 0.4, localTimeSec));
+  const durA = Math.round(clampedSplit * 10) / 10;
+  const durB = Math.max(0.4, Math.round((currentHoldDuration - clampedSplit) * 10) / 10);
+  const copy = await duplicatePhotoItem(item);
+
+  return [
+    { ...item, durationOverride: durA, adjustments: { ...item.adjustments } },
+    {
+      ...copy,
+      name: `${item.name.replace(/ \(parte \d+\)$/i, '')} (parte 2)`,
+      durationOverride: durB,
+      adjustments: { ...item.adjustments },
+    },
+  ];
+}
+
 export function revokePhotoUrls(photo: PhotoItem): void {
+  if (photo.videoEl) {
+    try {
+      photo.videoEl.pause();
+      photo.videoEl.removeAttribute('src');
+      photo.videoEl.load();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+  if (photo.videoUrl) {
+    URL.revokeObjectURL(photo.videoUrl);
+  }
   if (photo.thumbUrl && photo.thumbUrl !== photo.imageUrl) {
     URL.revokeObjectURL(photo.thumbUrl);
   }

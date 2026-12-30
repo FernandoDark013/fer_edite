@@ -69,7 +69,7 @@ export function ExportModal({
               Exportar vídeo
             </h2>
             <p className="mt-1 font-mono text-xs tabular-nums text-[#8B95A7]">
-              {photoCount} fotos · {durationSec.toFixed(1)}s · {dims.width}×{dims.height}
+              {photoCount} clipe{photoCount === 1 ? '' : 's'} · {durationSec.toFixed(1)}s · {dims.width}×{dims.height}
             </p>
           </div>
           {!isBusy && (
@@ -183,7 +183,7 @@ export function ExportModal({
 
             {hasAudioTrack && (
               <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#232938] bg-[#0F1219] px-3 py-2.5 text-xs text-[#D8DEE9]">
-                <span>Incluir trilha sonora no vídeo</span>
+                <span>Incluir áudio no vídeo</span>
                 <input
                   type="checkbox"
                   checked={config.includeAudio}

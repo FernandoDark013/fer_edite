@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { AnalysisView } from './components/AnalysisView';
 import { EditorWorkspace } from './components/EditorWorkspace';
 import { ExportModal } from './components/ExportModal';
 import { decodeAudioFile } from './lib/audio';
@@ -16,11 +15,12 @@ import {
   fileToDataUrl,
   importProjectJson,
   loadImageElement,
-  processImageFile,
+  processMediaFile,
   revokePhotoUrls,
+  splitMediaItemAtLocalTime,
 } from './lib/media';
 import { DEFAULT_SETTINGS } from './lib/palettes';
-import { getTotalDuration } from './lib/timeline';
+import { getClipTimeRange, getTotalDuration } from './lib/timeline';
 import type {
   ExportConfig,
   ExportProgress,
@@ -30,9 +30,7 @@ import type {
   ProjectSettings,
 } from './types/editor';
 
-const STORAGE_KEY = 'ursinho-arts-settings-v3';
-
-type ActiveTab = 'editor' | 'analise';
+const STORAGE_KEY = 'ursinho-arts-settings-v4';
 
 interface HistorySnapshot {
   settings: ProjectSettings;
@@ -41,12 +39,13 @@ interface HistorySnapshot {
 
 function loadSavedSettings(): ProjectSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem('ursinho-arts-settings-v3');
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ProjectSettings>;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      styleOptions: { ...DEFAULT_SETTINGS.styleOptions, ...(parsed.styleOptions ?? {}) },
       captionStyle: { ...DEFAULT_SETTINGS.captionStyle, ...(parsed.captionStyle ?? {}) },
       intro: { ...DEFAULT_SETTINGS.intro, ...(parsed.intro ?? {}) },
       background: { ...DEFAULT_SETTINGS.background, ...(parsed.background ?? {}) },
@@ -61,7 +60,6 @@ function loadSavedSettings(): ProjectSettings {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('editor');
   const [settings, setSettings] = useState<ProjectSettings>(loadSavedSettings);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -203,7 +201,7 @@ export default function App() {
       let failed = 0;
       for (const file of files) {
         try {
-          loaded.push(await processImageFile(file));
+          loaded.push(await processMediaFile(file));
         } catch (err) {
           failed++;
           console.warn('Falha ao importar:', file.name, err);
@@ -211,7 +209,7 @@ export default function App() {
       }
       setIsImporting(false);
       if (loaded.length === 0) {
-        showToast('Nenhuma imagem válida foi carregada.', 'error');
+        showToast('Nenhuma imagem ou vídeo válido foi carregado.', 'error');
         return;
       }
       pushHistory(settings, photos);
@@ -219,8 +217,8 @@ export default function App() {
       if (replace) setSelectedIndex(0);
       showToast(
         failed > 0
-          ? `${loaded.length} foto(s) adicionada(s) · ${failed} falhou.`
-          : `${loaded.length} foto(s) adicionada(s).`,
+          ? `${loaded.length} clipe(s) adicionado(s) · ${failed} falhou.`
+          : `${loaded.length} clipe(s) adicionado(s).`,
         failed > 0 ? 'info' : 'ok'
       );
     },
@@ -273,6 +271,52 @@ export default function App() {
     [pushHistory, settings, photos]
   );
 
+  const handleUpdateClipProps = useCallback(
+    (index: number, patch: Partial<PhotoItem>) => {
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item, i) => (i === index ? { ...item, ...patch } : item))
+      );
+    },
+    [pushHistory, settings, photos]
+  );
+
+  const handleSplitClipAtTime = useCallback(
+    async (timeSec: number) => {
+      if (photos.length === 0) return;
+      const target = photos[selectedIndex];
+      const range = getClipTimeRange(selectedIndex, photos, settings);
+      if (!target || !range) return;
+
+      const minDur = target.mediaType === 'video' ? 0.6 : 0.8;
+      if (range.holdDuration < minDur) {
+        showToast('Este clipe é curto demais para dividir.', 'error');
+        return;
+      }
+
+      const rawLocal = timeSec - range.holdStart;
+      const localSplit =
+        rawLocal > 0.3 && rawLocal < range.holdDuration - 0.3
+          ? rawLocal
+          : range.holdDuration / 2;
+
+      try {
+        const [partA, partB] = await splitMediaItemAtLocalTime(target, localSplit, range.holdDuration);
+        pushHistory(settings, photos);
+        setPhotos((prev) => {
+          const next = [...prev];
+          next.splice(selectedIndex, 1, partA, partB);
+          return next;
+        });
+        setSelectedIndex(selectedIndex + 1);
+        showToast('Clipe dividido em 2 partes.', 'ok');
+      } catch {
+        showToast('Falha ao dividir clipe.', 'error');
+      }
+    },
+    [photos, selectedIndex, settings, pushHistory, showToast]
+  );
+
   const handleDuplicatePhoto = useCallback(
     async (index: number) => {
       const source = photos[index];
@@ -286,9 +330,9 @@ export default function App() {
           return next;
         });
         setSelectedIndex(index + 1);
-        showToast('Foto duplicada.', 'ok');
+        showToast('Clipe duplicado.', 'ok');
       } catch {
-        showToast('Falha ao duplicar foto.', 'error');
+        showToast('Falha ao duplicar clipe.', 'error');
       }
     },
     [photos, settings, pushHistory, showToast]
@@ -434,6 +478,7 @@ export default function App() {
         setSettings((prev) => ({
           ...prev,
           ...loaded.settings,
+          styleOptions: { ...prev.styleOptions, ...(loaded.settings.styleOptions ?? {}) },
           captionStyle: { ...prev.captionStyle, ...(loaded.settings.captionStyle ?? {}) },
           intro: { ...prev.intro, ...(loaded.settings.intro ?? {}) },
           background: { ...prev.background, ...(loaded.settings.background ?? {}) },
@@ -495,43 +540,31 @@ export default function App() {
   };
 
   const totalDuration = getTotalDuration(photos, settings);
+  const hasAnyAudio =
+    Boolean(audioTrack) ||
+    photos.some(
+      (p) =>
+        p.mediaType === 'video' &&
+        Boolean(p.audioBuffer) &&
+        (p.keepOriginalAudio ?? true) &&
+        !p.clipMuted &&
+        (p.clipVolume ?? 100) > 0
+    );
 
   return (
     <div className="flex h-full flex-col bg-[#0B0D12] text-[#E6E9F0]">
       <header className="flex h-14 shrink-0 items-center justify-between gap-8 border-b border-[#1F2431] bg-[#0B0D12] px-5">
         <a
           href="#editor"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveTab('editor');
-          }}
+          onClick={(e) => e.preventDefault()}
           className="font-display text-lg font-semibold italic tracking-tight text-white whitespace-nowrap shrink-0"
         >
           UrsinhO_ArTs
         </a>
 
-        <nav className="flex items-center gap-6 text-sm font-medium">
-          <button
-            onClick={() => setActiveTab('editor')}
-            className={`border-b-2 py-4 whitespace-nowrap shrink-0 transition-colors ${
-              activeTab === 'editor'
-                ? 'border-cyan-400 text-white'
-                : 'border-transparent text-[#8B95A7] hover:text-[#D8DEE9]'
-            }`}
-          >
-            Editor
-          </button>
-          <button
-            onClick={() => setActiveTab('analise')}
-            className={`border-b-2 py-4 whitespace-nowrap shrink-0 transition-colors ${
-              activeTab === 'analise'
-                ? 'border-cyan-400 text-white'
-                : 'border-transparent text-[#8B95A7] hover:text-[#D8DEE9]'
-            }`}
-          >
-            Análise
-          </button>
-        </nav>
+        <div className="hidden min-w-0 items-center text-xs text-[#8B95A7] sm:flex">
+          <span className="truncate">{settings.projectName || 'Sem título'}</span>
+        </div>
 
         <div className="flex items-center shrink-0">
           <button
@@ -545,41 +578,39 @@ export default function App() {
         </div>
       </header>
 
-      {activeTab === 'editor' ? (
-        <EditorWorkspace
-          photos={photos}
-          selectedIndex={selectedIndex}
-          onSelectIndex={setSelectedIndex}
-          settings={settings}
-          onSettingsChange={handleSettingsChange}
-          renderAssets={renderAssets}
-          audioTrack={audioTrack}
-          onImportFiles={handleImportFiles}
-          onLoadDemo={handleLoadDemo}
-          onUpdatePhotoCaption={handleUpdatePhotoCaption}
-          onUpdatePhotoDuration={handleUpdatePhotoDuration}
-          onUpdatePhotoAdjustments={handleUpdatePhotoAdjustments}
-          onDuplicatePhoto={handleDuplicatePhoto}
-          onRemovePhoto={handleRemovePhoto}
-          onReorderPhotos={handleReorderPhotos}
-          onClearAll={handleClearAll}
-          onUploadBgImage={handleUploadBgImage}
-          onUploadWatermark={handleUploadWatermark}
-          onUploadAudio={handleUploadAudio}
-          onRemoveAudio={handleRemoveAudio}
-          onSyncPhotosToAudio={handleSyncPhotosToAudio}
-          onSaveProject={handleSaveProject}
-          onOpenProject={handleOpenProject}
-          onCaptureSnapshot={handleCaptureSnapshot}
-          canUndo={past.length > 0}
-          canRedo={future.length > 0}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          isImporting={isImporting}
-        />
-      ) : (
-        <AnalysisView onOpenEditor={() => setActiveTab('editor')} />
-      )}
+      <EditorWorkspace
+        photos={photos}
+        selectedIndex={selectedIndex}
+        onSelectIndex={setSelectedIndex}
+        settings={settings}
+        onSettingsChange={handleSettingsChange}
+        renderAssets={renderAssets}
+        audioTrack={audioTrack}
+        onImportFiles={handleImportFiles}
+        onLoadDemo={handleLoadDemo}
+        onUpdatePhotoCaption={handleUpdatePhotoCaption}
+        onUpdatePhotoDuration={handleUpdatePhotoDuration}
+        onUpdatePhotoAdjustments={handleUpdatePhotoAdjustments}
+        onUpdateClipProps={handleUpdateClipProps}
+        onSplitClipAtTime={handleSplitClipAtTime}
+        onDuplicatePhoto={handleDuplicatePhoto}
+        onRemovePhoto={handleRemovePhoto}
+        onReorderPhotos={handleReorderPhotos}
+        onClearAll={handleClearAll}
+        onUploadBgImage={handleUploadBgImage}
+        onUploadWatermark={handleUploadWatermark}
+        onUploadAudio={handleUploadAudio}
+        onRemoveAudio={handleRemoveAudio}
+        onSyncPhotosToAudio={handleSyncPhotosToAudio}
+        onSaveProject={handleSaveProject}
+        onOpenProject={handleOpenProject}
+        onCaptureSnapshot={handleCaptureSnapshot}
+        canUndo={past.length > 0}
+        canRedo={future.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        isImporting={isImporting}
+      />
 
       <ExportModal
         open={exportOpen}
@@ -587,7 +618,7 @@ export default function App() {
         aspectRatio={settings.aspectRatio}
         durationSec={totalDuration}
         photoCount={photos.length}
-        hasAudioTrack={Boolean(audioTrack)}
+        hasAudioTrack={hasAnyAudio}
         config={exportConfig}
         onConfigChange={setExportConfig}
         progress={exportProgress}

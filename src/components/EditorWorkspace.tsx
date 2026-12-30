@@ -4,8 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Film,
   FolderOpen,
-  Image as ImageIcon,
   ImagePlus,
   Layers,
   Music,
@@ -14,6 +14,7 @@ import {
   Play,
   Redo2,
   Save,
+  Scissors,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -32,7 +33,13 @@ import type {
 } from '../types/editor';
 import { getCanvasDimensions, STYLE_OPTIONS } from '../lib/palettes';
 import { type RenderAssets, renderFrameAtTime } from '../lib/renderer';
-import { getPhotoStartTime, getTotalDuration } from '../lib/timeline';
+import {
+  getClipSourceTime,
+  getPhotoHoldTime,
+  getPhotoStartTime,
+  getSlideState,
+  getTotalDuration,
+} from '../lib/timeline';
 import { SidebarPanels, type SidebarTab } from './SidebarPanels';
 
 interface EditorWorkspaceProps {
@@ -48,6 +55,8 @@ interface EditorWorkspaceProps {
   onUpdatePhotoCaption: (index: number, caption: string) => void;
   onUpdatePhotoDuration: (index: number, duration: number | undefined) => void;
   onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
+  onUpdateClipProps: (index: number, patch: Partial<PhotoItem>) => void;
+  onSplitClipAtTime: (timeSec: number) => void;
   onDuplicatePhoto: (index: number) => void;
   onRemovePhoto: (index: number) => void;
   onReorderPhotos: (from: number, to: number) => void;
@@ -71,7 +80,7 @@ const PREVIEW_MAX_WIDTH = 720;
 
 const SIDEBAR_TABS: { id: SidebarTab; label: string; Icon: typeof Palette }[] = [
   { id: 'estilo', label: 'Estilo', Icon: Palette },
-  { id: 'foto', label: 'Foto', Icon: ImageIcon },
+  { id: 'foto', label: 'Clipe', Icon: Film },
   { id: 'texto', label: 'Texto', Icon: Type },
   { id: 'efeitos', label: 'Efeitos', Icon: Layers },
   { id: 'audio', label: 'Áudio', Icon: Music },
@@ -90,6 +99,8 @@ export function EditorWorkspace({
   onUpdatePhotoCaption,
   onUpdatePhotoDuration,
   onUpdatePhotoAdjustments,
+  onUpdateClipProps,
+  onSplitClipAtTime,
   onDuplicatePhoto,
   onRemovePhoto,
   onReorderPhotos,
@@ -241,6 +252,63 @@ export function EditorWorkspace({
     drawAt(currentTime);
   }, [drawAt, currentTime]);
 
+  // Synchronize HTMLVideoElement clips during preview playback and scrubbing
+  useEffect(() => {
+    if (photos.length === 0) return;
+    const state = getSlideState(currentTime, photos, settings);
+    const activeIdx = state.isIntro || state.isOutro ? -1 : state.currentPhotoIndex;
+
+    photos.forEach((clip, idx) => {
+      if (clip.mediaType !== 'video' || !clip.videoEl) return;
+      const vid = clip.videoEl;
+      if (idx !== activeIdx) {
+        if (!vid.paused) vid.pause();
+        return;
+      }
+
+      const targetTime = getClipSourceTime(clip, state.timeInPhoto);
+      const speed = Math.max(0.25, Math.min(4, clip.playbackSpeed ?? 1));
+      if (Math.abs(vid.playbackRate - speed) > 0.01) vid.playbackRate = speed;
+
+      const wantAudio = (clip.keepOriginalAudio ?? true) && !clip.clipMuted;
+      vid.muted = !isPlaying || !wantAudio;
+      vid.volume = Math.max(0, Math.min(1, (clip.clipVolume ?? 100) / 100));
+
+      if (isPlaying) {
+        if (Math.abs(vid.currentTime - targetTime) > 0.25) {
+          try {
+            vid.currentTime = targetTime;
+          } catch {
+            // ignore seek error
+          }
+        }
+        if (vid.paused) {
+          void vid.play().catch(() => undefined);
+        }
+      } else {
+        if (!vid.paused) vid.pause();
+        if (Math.abs(vid.currentTime - targetTime) > 0.04) {
+          const onSeeked = () => drawAt(currentTime);
+          vid.addEventListener('seeked', onSeeked, { once: true });
+          try {
+            vid.currentTime = targetTime;
+          } catch {
+            vid.removeEventListener('seeked', onSeeked);
+          }
+        }
+      }
+    });
+  }, [photos, currentTime, isPlaying, settings, drawAt]);
+
+  // Pause all video clips when unmounting
+  useEffect(() => {
+    return () => {
+      photos.forEach((clip) => {
+        if (clip.videoEl && !clip.videoEl.paused) clip.videoEl.pause();
+      });
+    };
+  }, [photos]);
+
   useEffect(() => {
     if (!isPlaying || photos.length === 0 || totalDuration <= 0) {
       lastTsRef.current = 0;
@@ -308,11 +376,15 @@ export function EditorWorkspace({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         jumpToPhoto(selectedIndex + 1);
+      } else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setIsPlaying(false);
+        onSplitClipAtTime(currentTime);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [photos.length, selectedIndex, jumpToPhoto, onUndo, onRedo]);
+  }, [photos.length, selectedIndex, jumpToPhoto, onUndo, onRedo, onSplitClipAtTime, currentTime]);
 
   // Drag free overlays directly over preview canvas
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -367,12 +439,17 @@ export function EditorWorkspace({
     e.preventDefault();
     setIsDraggingFiles(false);
     const files = Array.from(e.dataTransfer.files).filter(
-      (f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)
+      (f) =>
+        f.type.startsWith('image/') ||
+        f.type.startsWith('video/') ||
+        /\.(heic|heif|mp4|webm|mov|m4v|ogv)$/i.test(f.name)
     );
     if (files.length > 0) onImportFiles(files, false);
   };
 
   const selectedPhoto = photos[selectedIndex];
+  const videoCount = photos.filter((p) => p.mediaType === 'video').length;
+  const imageCount = photos.length - videoCount;
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -380,7 +457,7 @@ export function EditorWorkspace({
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,.heic,.heif"
+        accept="image/*,video/*,.heic,.heif,.mp4,.webm,.mov,.m4v"
         className="hidden"
         onChange={handleFileChange}
       />
@@ -453,6 +530,11 @@ export function EditorWorkspace({
             onUpdatePhotoCaption={onUpdatePhotoCaption}
             onUpdatePhotoDuration={onUpdatePhotoDuration}
             onUpdatePhotoAdjustments={onUpdatePhotoAdjustments}
+            onUpdateClipProps={onUpdateClipProps}
+            onSplitClipAtPlayhead={() => {
+              setIsPlaying(false);
+              onSplitClipAtTime(currentTime);
+            }}
             onDuplicatePhoto={onDuplicatePhoto}
             onUploadBgImage={onUploadBgImage}
             onUploadWatermark={onUploadWatermark}
@@ -547,7 +629,7 @@ export function EditorWorkspace({
               className="inline-flex items-center gap-1.5 rounded-md bg-[#1A202E] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#252D40] disabled:opacity-50"
             >
               <ImagePlus className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Fotos</span>
+              <span className="hidden sm:inline">Mídia</span>
             </button>
             <span className="rounded-md bg-[#0B0D12] px-2 py-1 font-mono text-xs tabular-nums text-[#C6CEDB]">
               {currentTime.toFixed(1)}/{totalDuration.toFixed(1)}s
@@ -573,10 +655,10 @@ export function EditorWorkspace({
                 <Upload className="h-5 w-5" />
               </div>
               <h2 className="mt-4 text-base font-semibold text-white">
-                Importe suas fotos ou arraste aqui
+                Importe fotos ou vídeos
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-[#8B95A7]">
-                Aceita JPG, PNG (com transparência), WebP e HEIC — ou abra um projeto salvo anteriormente.
+                Aceita JPG, PNG, WebP, HEIC, MP4, WebM e MOV — arraste os arquivos ou abra um projeto salvo.
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                 <button
@@ -585,7 +667,7 @@ export function EditorWorkspace({
                   className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-rose-500 disabled:opacity-50"
                 >
                   <ImagePlus className="h-4 w-4" />
-                  {isImporting ? 'Carregando...' : 'Escolher fotos'}
+                  {isImporting ? 'Carregando...' : 'Escolher mídia'}
                 </button>
                 <button
                   onClick={onLoadDemo}
@@ -613,7 +695,7 @@ export function EditorWorkspace({
 
           {isDraggingFiles && (
             <div className="pointer-events-none absolute inset-4 flex items-center justify-center rounded-xl border-2 border-dashed border-cyan-400 bg-[#0B0D12]/80 text-sm font-medium text-cyan-300">
-              Solte as imagens para adicionar à timeline
+              Solte as fotos ou vídeos para adicionar à timeline
             </div>
           )}
         </div>
@@ -690,7 +772,11 @@ export function EditorWorkspace({
               <span className="font-medium text-[#D8DEE9]">Timeline</span>
               <span aria-hidden="true" className="text-[#475063]">·</span>
               <span className="font-mono tabular-nums text-[#8B95A7]">
-                {photos.length} foto{photos.length === 1 ? '' : 's'}
+                {photos.length === 0
+                  ? '0 clipes'
+                  : videoCount > 0
+                    ? `${videoCount} vídeo${videoCount === 1 ? '' : 's'} · ${imageCount} foto${imageCount === 1 ? '' : 's'}`
+                    : `${imageCount} foto${imageCount === 1 ? '' : 's'}`}
               </span>
               {photos.length > 0 && (
                 <>
@@ -705,9 +791,21 @@ export function EditorWorkspace({
             {photos.length > 0 && (
               <div className="flex items-center gap-1">
                 <button
+                  onClick={() => {
+                    setIsPlaying(false);
+                    onSplitClipAtTime(currentTime);
+                  }}
+                  title="Dividir clipe no cursor (S)"
+                  aria-label="Dividir clipe no cursor"
+                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[#262D3C] bg-[#171B26] px-2 text-[11px] font-medium text-[#C6CEDB] hover:border-cyan-400/60 hover:bg-[#22293A] hover:text-white"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Dividir</span>
+                </button>
+                <button
                   onClick={() => onDuplicatePhoto(selectedIndex)}
-                  title="Duplicar foto selecionada"
-                  aria-label="Duplicar foto"
+                  title="Duplicar clipe selecionado"
+                  aria-label="Duplicar clipe"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#262D3C] bg-[#171B26] text-[#C6CEDB] hover:bg-[#22293A]"
                 >
                   <Copy className="h-3.5 w-3.5" />
@@ -715,8 +813,8 @@ export function EditorWorkspace({
                 <button
                   onClick={() => onReorderPhotos(selectedIndex, selectedIndex - 1)}
                   disabled={selectedIndex <= 0}
-                  title="Mover foto para a esquerda"
-                  aria-label="Mover foto para a esquerda"
+                  title="Mover clipe para a esquerda"
+                  aria-label="Mover clipe para a esquerda"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#262D3C] bg-[#171B26] text-[#C6CEDB] hover:bg-[#22293A] disabled:opacity-35"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -724,8 +822,8 @@ export function EditorWorkspace({
                 <button
                   onClick={() => onReorderPhotos(selectedIndex, selectedIndex + 1)}
                   disabled={selectedIndex >= photos.length - 1}
-                  title="Mover foto para a direita"
-                  aria-label="Mover foto para a direita"
+                  title="Mover clipe para a direita"
+                  aria-label="Mover clipe para a direita"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#262D3C] bg-[#171B26] text-[#C6CEDB] hover:bg-[#22293A] disabled:opacity-35"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -745,7 +843,8 @@ export function EditorWorkspace({
             {photos.map((photo, i) => {
               const isSelected = i === selectedIndex;
               const isDropTarget = dragOverIndex === i && dragFromIndex !== i;
-              const hasFilter = photo.adjustments.filter !== 'none';
+              const isVideo = photo.mediaType === 'video';
+              const clipDur = getPhotoHoldTime(photo, settings);
               return (
                 <div
                   key={photo.id}
@@ -784,7 +883,9 @@ export function EditorWorkspace({
                     }
                   }}
                   title={`${photo.name}${photo.caption ? ` — ${photo.caption}` : ''}`}
-                  className={`group relative h-16 w-16 shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 bg-[#161A24] transition-transform duration-150 ${
+                  className={`group relative h-16 shrink-0 cursor-pointer overflow-hidden rounded-lg border-2 bg-[#161A24] transition-transform duration-150 ${
+                    isVideo ? 'w-24' : 'w-16'
+                  } ${
                     isSelected
                       ? 'border-cyan-400'
                       : isDropTarget
@@ -798,16 +899,29 @@ export function EditorWorkspace({
                     draggable={false}
                     className="h-full w-full object-cover"
                   />
+                  {isVideo && (
+                    <span className="pointer-events-none absolute top-1 left-1 flex h-4 w-4 items-center justify-center rounded bg-black/75 text-cyan-300">
+                      <Film className="h-2.5 w-2.5" />
+                    </span>
+                  )}
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/85 via-black/40 to-transparent px-1.5 pt-2 pb-0.5 font-mono text-[10px] tabular-nums text-white">
                     <span>{i + 1}</span>
-                    {photo.durationOverride ? <span>{photo.durationOverride}s</span> : hasFilter ? <span>FX</span> : null}
+                    <span>
+                      {isVideo
+                        ? `${clipDur.toFixed(1)}s`
+                        : photo.durationOverride
+                          ? `${photo.durationOverride}s`
+                          : photo.adjustments.filter !== 'none'
+                            ? 'FX'
+                            : ''}
+                    </span>
                   </div>
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onRemovePhoto(i);
                     }}
-                    aria-label={`Remover foto ${i + 1}`}
+                    aria-label={`Remover clipe ${i + 1}`}
                     className="absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-white opacity-90 hover:bg-rose-600 sm:opacity-0 sm:group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
@@ -818,8 +932,8 @@ export function EditorWorkspace({
 
             <button
               onClick={() => fileInputRef.current?.click()}
-              aria-label="Adicionar mais fotos"
-              title="Adicionar mais fotos"
+              aria-label="Adicionar fotos ou vídeos"
+              title="Adicionar fotos ou vídeos"
               className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#2C3446] bg-[#141822] text-[#8B95A7] hover:border-cyan-400/70 hover:text-cyan-300"
             >
               <ImagePlus className="h-4 w-4" />
