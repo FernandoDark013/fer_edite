@@ -376,6 +376,60 @@ export default function App() {
     [photos, settings, pushHistory]
   );
 
+  const handleApplyColorToAll = useCallback(
+    (index: number) => {
+      const src = photos[index];
+      if (!src || photos.length < 2) return;
+      const adj = src.adjustments;
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item) => ({
+          ...item,
+          adjustments: {
+            ...item.adjustments,
+            filter: adj.filter,
+            brightness: adj.brightness,
+            contrast: adj.contrast,
+            saturation: adj.saturation,
+            exposure: adj.exposure ?? 0,
+            temperature: adj.temperature ?? 0,
+            sepia: adj.sepia ?? 0,
+            hueRotate: adj.hueRotate ?? 0,
+            blur: adj.blur ?? 0,
+            opacity: adj.opacity ?? 100,
+          },
+        }))
+      );
+      showToast('Ajustes de cor aplicados a todos os clipes.', 'ok');
+    },
+    [photos, settings, pushHistory, showToast]
+  );
+
+  const handleApplyTransitionToAll = useCallback(
+    (index: number) => {
+      const src = photos[index];
+      if (!src || photos.length < 2) return;
+      const tr = src.adjustments.transitionIn;
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item) => ({
+          ...item,
+          adjustments: { ...item.adjustments, transitionIn: tr },
+        }))
+      );
+      showToast('Transição aplicada a todos os clipes.', 'ok');
+    },
+    [photos, settings, pushHistory, showToast]
+  );
+
+  const handleReverseTimeline = useCallback(() => {
+    if (photos.length < 2) return;
+    pushHistory(settings, photos);
+    setPhotos((prev) => [...prev].reverse());
+    setSelectedIndex((curr) => photos.length - 1 - curr);
+    showToast('Ordem dos clipes invertida.', 'ok');
+  }, [photos, settings, pushHistory, showToast]);
+
   const handleClearAll = useCallback(() => {
     pushHistory(settings, photos);
     setPhotos([]);
@@ -592,10 +646,13 @@ export default function App() {
         onUpdatePhotoDuration={handleUpdatePhotoDuration}
         onUpdatePhotoAdjustments={handleUpdatePhotoAdjustments}
         onUpdateClipProps={handleUpdateClipProps}
+        onApplyColorToAll={handleApplyColorToAll}
+        onApplyTransitionToAll={handleApplyTransitionToAll}
         onSplitClipAtTime={handleSplitClipAtTime}
         onDuplicatePhoto={handleDuplicatePhoto}
         onRemovePhoto={handleRemovePhoto}
         onReorderPhotos={handleReorderPhotos}
+        onReverseTimeline={handleReverseTimeline}
         onClearAll={handleClearAll}
         onUploadBgImage={handleUploadBgImage}
         onUploadWatermark={handleUploadWatermark}

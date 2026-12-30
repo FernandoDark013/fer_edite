@@ -143,6 +143,8 @@ export interface ClipAudioMixEntry {
   sourceStart: number; // trimStart seconds in source buffer
   playbackSpeed: number;
   volume: number; // 0..1.5
+  fadeIn?: number; // seconds
+  fadeOut?: number; // seconds
 }
 
 /**
@@ -211,10 +213,11 @@ export async function renderMixedProjectAudio(
     const gain = offline.createGain();
     const startT = Math.max(0, Math.min(targetDuration, clip.startAt));
     const playDur = Math.max(0.05, Math.min(clip.duration, targetDuration - startT));
-    const fade = Math.min(0.04, playDur * 0.2);
+    const fadeIn = Math.max(0.02, Math.min(playDur * 0.45, clip.fadeIn ?? 0.04));
+    const fadeOut = Math.max(0.02, Math.min(playDur * 0.45, clip.fadeOut ?? 0.04));
     gain.gain.setValueAtTime(0.0001, startT);
-    gain.gain.linearRampToValueAtTime(clip.volume, startT + fade);
-    gain.gain.setValueAtTime(clip.volume, Math.max(startT + fade, startT + playDur - fade));
+    gain.gain.linearRampToValueAtTime(clip.volume, startT + fadeIn);
+    gain.gain.setValueAtTime(clip.volume, Math.max(startT + fadeIn, startT + playDur - fadeOut));
     gain.gain.linearRampToValueAtTime(0.0001, startT + playDur);
 
     src.connect(gain);

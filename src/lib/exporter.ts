@@ -98,6 +98,8 @@ function buildClipAudioEntries(photos: PhotoItem[], settings: ProjectSettings): 
         sourceStart: clip.trimStart ?? 0,
         playbackSpeed: clip.playbackSpeed ?? 1,
         volume: Math.max(0, Math.min(1.5, (clip.clipVolume ?? 100) / 100)),
+        fadeIn: clip.audioFadeIn ?? 0.04,
+        fadeOut: clip.audioFadeOut ?? 0.04,
       });
     }
   }
@@ -137,10 +139,31 @@ function triggerDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 120000);
 }
 
-function computeBitrate(width: number, height: number, quality: ExportConfig['quality']): number {
+function computeBitrate(
+  width: number,
+  height: number,
+  quality: ExportConfig['quality'],
+  fps: ExportConfig['fps'] = 30
+): number {
   const pixels = width * height;
   const base = pixels >= 1920 * 1080 ? 6_000_000 : pixels >= 1080 * 1080 ? 4_200_000 : 2_800_000;
-  return quality === 'high' ? Math.round(base * 1.45) : base;
+  const fpsMul = fps === 60 ? 1.25 : fps === 24 ? 0.92 : 1;
+  const qMul = quality === 'high' ? 1.45 : 1;
+  return Math.round(base * qMul * fpsMul);
+}
+
+export function estimateExportSizeMb(
+  width: number,
+  height: number,
+  config: ExportConfig,
+  durationSec: number,
+  includeAudio: boolean
+): number {
+  if (durationSec <= 0) return 0;
+  const videoBps = computeBitrate(width, height, config.quality, config.fps);
+  const audioBps = includeAudio ? 128_000 : 0;
+  const containerOverhead = 1.04;
+  return ((videoBps + audioBps) * durationSec * containerOverhead) / (8 * 1024 * 1024);
 }
 
 export function downloadSnapshotPng(
@@ -181,7 +204,7 @@ export async function exportVideo(
   const { width, height } = getCanvasDimensions(settings.aspectRatio, config.resolution);
   const fps = config.fps;
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
-  const bitrate = computeBitrate(width, height, config.quality);
+  const bitrate = computeBitrate(width, height, config.quality, fps);
   const baseName = `${sanitizeFileName(settings.projectName || settings.brandTitle)}-${settings.visualStyle}-${settings.aspectRatio.replace(':', 'x')}`;
   const clipAudioEntries = buildClipAudioEntries(photos, settings);
   const hasAudio =

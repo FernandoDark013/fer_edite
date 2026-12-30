@@ -62,6 +62,8 @@ interface SidebarPanelsProps {
   onUpdatePhotoDuration: (index: number, duration: number | undefined) => void;
   onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
   onUpdateClipProps: (index: number, patch: Partial<PhotoItem>) => void;
+  onApplyColorToAll: (index: number) => void;
+  onApplyTransitionToAll: (index: number) => void;
   onSplitClipAtPlayhead: () => void;
   onDuplicatePhoto: (index: number) => void;
   onUploadBgImage: (file: File) => void;
@@ -85,6 +87,8 @@ export function SidebarPanels({
   onUpdatePhotoDuration,
   onUpdatePhotoAdjustments,
   onUpdateClipProps,
+  onApplyColorToAll,
+  onApplyTransitionToAll,
   onSplitClipAtPlayhead,
   onDuplicatePhoto,
   onUploadBgImage,
@@ -560,6 +564,15 @@ export function SidebarPanels({
               </select>
             </div>
           </div>
+
+          {photoCount > 1 && (
+            <button
+              onClick={() => onApplyTransitionToAll(selectedIndex)}
+              className="w-full rounded-md border border-[#252B3A] bg-[#141822] py-1.5 text-[11px] font-medium text-[#C6CEDB] transition-colors hover:border-cyan-400/60 hover:text-white"
+            >
+              Aplicar transição a todos os clipes
+            </button>
+          )}
         </section>
 
         {isVideo && (
@@ -633,40 +646,128 @@ export function SidebarPanels({
               </label>
 
               {keepAudio && (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() =>
-                      onUpdateClipProps(selectedIndex, { clipMuted: !selectedPhoto.clipMuted })
-                    }
-                    className="rounded p-1 text-[#C6CEDB] hover:bg-[#22293A]"
-                  >
-                    {selectedPhoto.clipMuted ? (
-                      <VolumeX className="h-4 w-4 text-rose-400" />
-                    ) : (
-                      <Volume2 className="h-4 w-4" />
-                    )}
-                  </button>
-                  <input
-                    type="range"
-                    className="studio-slider flex-1"
-                    min={0}
-                    max={150}
-                    value={clipVol}
-                    onChange={(e) =>
-                      onUpdateClipProps(selectedIndex, {
-                        clipVolume: parseInt(e.target.value, 10),
-                        clipMuted: false,
-                      })
-                    }
-                  />
-                  <span className="w-10 text-right font-mono text-xs tabular-nums text-[#8B95A7]">
-                    {clipVol}%
-                  </span>
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() =>
+                        onUpdateClipProps(selectedIndex, { clipMuted: !selectedPhoto.clipMuted })
+                      }
+                      aria-label={selectedPhoto.clipMuted ? 'Ativar áudio do clipe' : 'Silenciar clipe'}
+                      className="rounded p-1 text-[#C6CEDB] hover:bg-[#22293A]"
+                    >
+                      {selectedPhoto.clipMuted ? (
+                        <VolumeX className="h-4 w-4 text-rose-400" />
+                      ) : (
+                        <Volume2 className="h-4 w-4" />
+                      )}
+                    </button>
+                    <input
+                      type="range"
+                      className="studio-slider flex-1"
+                      min={0}
+                      max={150}
+                      value={clipVol}
+                      onChange={(e) =>
+                        onUpdateClipProps(selectedIndex, {
+                          clipVolume: parseInt(e.target.value, 10),
+                          clipMuted: false,
+                        })
+                      }
+                    />
+                    <span className="w-10 text-right font-mono text-xs tabular-nums text-[#8B95A7]">
+                      {clipVol}%
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#9DA7B8]">Fade in áudio</span>
+                        <span className="font-mono tabular-nums text-[#8B95A7]">
+                          {(selectedPhoto.audioFadeIn ?? 0).toFixed(1)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        className="studio-slider w-full"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={selectedPhoto.audioFadeIn ?? 0}
+                        onChange={(e) =>
+                          onUpdateClipProps(selectedIndex, { audioFadeIn: parseFloat(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#9DA7B8]">Fade out áudio</span>
+                        <span className="font-mono tabular-nums text-[#8B95A7]">
+                          {(selectedPhoto.audioFadeOut ?? 0).toFixed(1)}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        className="studio-slider w-full"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={selectedPhoto.audioFadeOut ?? 0}
+                        onChange={(e) =>
+                          onUpdateClipProps(selectedIndex, { audioFadeOut: parseFloat(e.target.value) })
+                        }
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
           </section>
         )}
+
+        <section className="space-y-2.5 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Fades do clipe (vídeo)</h2>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#C6CEDB]">Entrada</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">
+                  {(adj.fadeIn ?? 0).toFixed(1)}s
+                </span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={0}
+                max={2}
+                step={0.1}
+                value={adj.fadeIn ?? 0}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { fadeIn: parseFloat(e.target.value) })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#C6CEDB]">Saída</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">
+                  {(adj.fadeOut ?? 0).toFixed(1)}s
+                </span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={0}
+                max={2}
+                step={0.1}
+                value={adj.fadeOut ?? 0}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { fadeOut: parseFloat(e.target.value) })
+                }
+              />
+            </div>
+          </div>
+        </section>
 
         <section className="space-y-2.5 p-4">
           <h2 className="text-xs font-semibold text-[#9DA7B8]">Filtros prontos</h2>
@@ -686,35 +787,84 @@ export function SidebarPanels({
         </section>
 
         <section className="space-y-3 p-4">
-          <h2 className="text-xs font-semibold text-[#9DA7B8]">Ajustes finos</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Cor avançada</h2>
+            <button
+              onClick={() =>
+                onUpdatePhotoAdjustments(selectedIndex, {
+                  filter: 'none',
+                  brightness: 100,
+                  contrast: 100,
+                  saturation: 100,
+                  exposure: 0,
+                  temperature: 0,
+                  sepia: 0,
+                  hueRotate: 0,
+                  blur: 0,
+                  opacity: 100,
+                })
+              }
+              className="text-[11px] text-cyan-400 hover:text-cyan-300"
+            >
+              Zerar
+            </button>
+          </div>
           {(
             [
-              ['brightness', 'Brilho', 50, 160],
-              ['contrast', 'Contraste', 50, 160],
-              ['saturation', 'Saturação', 0, 200],
+              ['brightness', 'Brilho', 50, 160, 100, '%'],
+              ['contrast', 'Contraste', 50, 160, 100, '%'],
+              ['saturation', 'Saturação', 0, 200, 100, '%'],
+              ['exposure', 'Exposição', -50, 50, 0, ''],
+              ['temperature', 'Temperatura', -50, 50, 0, ''],
+              ['sepia', 'Sépia', 0, 100, 0, '%'],
+              ['hueRotate', 'Matiz (Hue)', -180, 180, 0, '°'],
+              ['blur', 'Desfoque', 0, 20, 0, 'px'],
+              ['opacity', 'Opacidade', 20, 100, 100, '%'],
             ] as const
-          ).map(([key, label, min, max]) => (
-            <div key={key} className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[#C6CEDB]">{label}</span>
-                <span className="font-mono tabular-nums text-[#8B95A7]">{adj[key]}%</span>
+          ).map(([key, label, min, max, fallback, unit]) => {
+            const val = adj[key] ?? fallback;
+            const display =
+              (key === 'exposure' || key === 'temperature') && val > 0 ? `+${val}` : `${val}${unit}`;
+            return (
+              <div key={key} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#C6CEDB]">{label}</span>
+                  <span className="font-mono tabular-nums text-[#8B95A7]">{display}</span>
+                </div>
+                <input
+                  type="range"
+                  className="studio-slider w-full"
+                  min={min}
+                  max={max}
+                  value={val}
+                  onChange={(e) =>
+                    onUpdatePhotoAdjustments(selectedIndex, { [key]: parseInt(e.target.value, 10) })
+                  }
+                />
               </div>
-              <input
-                type="range"
-                className="studio-slider w-full"
-                min={min}
-                max={max}
-                value={adj[key]}
-                onChange={(e) =>
-                  onUpdatePhotoAdjustments(selectedIndex, { [key]: parseInt(e.target.value, 10) })
-                }
-              />
-            </div>
-          ))}
+            );
+          })}
+
+          {photoCount > 1 && (
+            <button
+              onClick={() => onApplyColorToAll(selectedIndex)}
+              className="mt-1 w-full rounded-md border border-[#252B3A] bg-[#141822] py-1.5 text-[11px] font-medium text-[#C6CEDB] transition-colors hover:border-cyan-400/60 hover:text-white"
+            >
+              Aplicar cor a todos os clipes
+            </button>
+          )}
         </section>
 
         <section className="space-y-3 p-4">
-          <h2 className="text-xs font-semibold text-[#9DA7B8]">Enquadramento e orientação</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Enquadramento e câmera</h2>
+            <button
+              onClick={() => onUpdatePhotoAdjustments(selectedIndex, { cropZoom: 100, panX: 0, panY: 0 })}
+              className="text-[11px] text-cyan-400 hover:text-cyan-300"
+            >
+              Centralizar
+            </button>
+          </div>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
@@ -725,12 +875,47 @@ export function SidebarPanels({
               type="range"
               className="studio-slider w-full"
               min={100}
-              max={200}
+              max={250}
               value={adj.cropZoom ?? 100}
               onChange={(e) =>
                 onUpdatePhotoAdjustments(selectedIndex, { cropZoom: parseInt(e.target.value, 10) })
               }
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#C6CEDB]">Posição X</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">{adj.panX ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={-100}
+                max={100}
+                value={adj.panX ?? 0}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { panX: parseInt(e.target.value, 10) })
+                }
+              />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#C6CEDB]">Posição Y</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">{adj.panY ?? 0}%</span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={-100}
+                max={100}
+                value={adj.panY ?? 0}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { panY: parseInt(e.target.value, 10) })
+                }
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">

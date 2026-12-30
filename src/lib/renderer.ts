@@ -51,9 +51,29 @@ function buildPhotoFilterCss(photo: PhotoItem): string {
   const preset = PHOTO_FILTERS.find((f) => f.id === adj.filter)?.css ?? '';
   const parts: string[] = [];
   if (preset) parts.push(preset);
-  if (adj.brightness !== 100) parts.push(`brightness(${adj.brightness}%)`);
-  if (adj.contrast !== 100) parts.push(`contrast(${adj.contrast}%)`);
-  if (adj.saturation !== 100) parts.push(`saturate(${adj.saturation}%)`);
+
+  const combinedBrightness = Math.max(20, (adj.brightness ?? 100) + (adj.exposure ?? 0));
+  if (combinedBrightness !== 100) parts.push(`brightness(${combinedBrightness}%)`);
+
+  const contrast = adj.contrast ?? 100;
+  if (contrast !== 100) parts.push(`contrast(${contrast}%)`);
+
+  const temp = adj.temperature ?? 0;
+  const saturation = Math.max(0, (adj.saturation ?? 100) + (temp < 0 ? Math.min(20, -temp * 0.35) : 0));
+  if (saturation !== 100) parts.push(`saturate(${Math.round(saturation)}%)`);
+
+  const sepiaBase = adj.sepia ?? 0;
+  const tempSepia = temp > 0 ? Math.round(temp * 0.7) : 0;
+  const totalSepia = Math.min(100, sepiaBase + tempSepia);
+  if (totalSepia > 0) parts.push(`sepia(${totalSepia}%)`);
+
+  const tempHue = temp > 0 ? -temp * 0.25 : -temp * 0.45;
+  const totalHue = Math.round((adj.hueRotate ?? 0) + tempHue);
+  if (totalHue !== 0) parts.push(`hue-rotate(${totalHue}deg)`);
+
+  const blur = adj.blur ?? 0;
+  if (blur > 0) parts.push(`blur(${blur}px)`);
+
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
@@ -108,6 +128,12 @@ function drawImageTransformed(
   const useBlurBg = forceBlurBg || adj.fitMode === 'blur-bg';
   const filterStr = buildPhotoFilterCss(photo);
 
+  const clipAlpha = Math.max(0.05, Math.min(1, (adj.opacity ?? 100) / 100));
+  const panPctX = (adj.panX ?? 0) / 100;
+  const panPctY = (adj.panY ?? 0) / 100;
+  const userPanX = panPctX * dw * 0.35;
+  const userPanY = panPctY * dh * 0.35;
+
   ctx.save();
   ctx.beginPath();
   ctx.rect(dx, dy, dw, dh);
@@ -117,6 +143,7 @@ function drawImageTransformed(
     // Draw zoomed blurred background so media fits without cropping
     ctx.save();
     ctx.filter = filterStr === 'none' ? 'blur(22px) brightness(0.62)' : `${filterStr} blur(22px) brightness(0.62)`;
+    ctx.globalAlpha *= clipAlpha;
     const bgScale = Math.max(dw / effW, dh / effH) * 1.15;
     ctx.translate(dx + dw / 2, dy + dh / 2);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
@@ -127,8 +154,9 @@ function drawImageTransformed(
     // Draw sharp foreground fitted cleanly inside container
     ctx.save();
     ctx.filter = filterStr;
+    ctx.globalAlpha *= clipAlpha;
     const fgScale = Math.min(dw / effW, dh / effH) * combinedZoom;
-    ctx.translate(dx + dw / 2, dy + dh / 2);
+    ctx.translate(dx + dw / 2 + userPanX, dy + dh / 2 + userPanY);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
     if (adj.flipH) ctx.scale(-1, 1);
     ctx.drawImage(source, (-nw * fgScale) / 2, (-nh * fgScale) / 2, nw * fgScale, nh * fgScale);
@@ -137,8 +165,9 @@ function drawImageTransformed(
     return;
   }
 
-  // Standard cover mode respecting focal point, zoom, cropZoom, rotation, flip, and color filters
+  // Standard cover mode respecting focal point, zoom, cropZoom, panX/panY, opacity, rotation, flip, and color filters
   ctx.filter = filterStr;
+  ctx.globalAlpha *= clipAlpha;
   let baseScale = Math.max(dw / effW, dh / effH) * combinedZoom;
   const drawW = nw * baseScale;
   const drawH = nh * baseScale;
@@ -150,9 +179,9 @@ function drawImageTransformed(
     else if (adj.focalPoint === 'bottom') shiftY = -excessY * 0.85;
   }
   const excessX = Math.max(0, (effW * baseScale - dw) / 2);
-  const shiftX = -panRatioX * excessX;
+  const shiftX = -panRatioX * excessX + userPanX;
 
-  ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY);
+  ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY + userPanY);
   if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
   if (adj.flipH) ctx.scale(-1, 1);
   ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
@@ -1760,6 +1789,27 @@ export function renderFrameAtTime(
     vignette.addColorStop(1, `rgba(0,0,0,${vigAlpha})`);
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  // Per-clip fade in / fade out overlay (works across all 14 visual styles)
+  if (!slideState.isIntro && !slideState.isOutro && slideState.isPaused && photos.length > 0) {
+    const activeClip = photos[slideState.currentPhotoIndex];
+    const fi = activeClip?.adjustments.fadeIn ?? 0;
+    const fo = activeClip?.adjustments.fadeOut ?? 0;
+    let blackAlpha = 0;
+    if (fi > 0.02 && slideState.timeInPhoto < fi) {
+      blackAlpha = Math.max(blackAlpha, 1 - Math.max(0, slideState.timeInPhoto / fi));
+    }
+    const timeRemaining = Math.max(0, slideState.photoDuration - slideState.timeInPhoto);
+    if (fo > 0.02 && timeRemaining < fo) {
+      blackAlpha = Math.max(blackAlpha, 1 - timeRemaining / fo);
+    }
+    if (blackAlpha > 0.005) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0,0,0,${Math.min(1, blackAlpha)})`;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   return slideState;

@@ -7,7 +7,11 @@ import type {
   ResolutionPreset,
 } from '../types/editor';
 import { getCanvasDimensions } from '../lib/palettes';
-import { isMp4ExportSupported, isWebmFallbackSupported } from '../lib/exporter';
+import {
+  estimateExportSizeMb,
+  isMp4ExportSupported,
+  isWebmFallbackSupported,
+} from '../lib/exporter';
 
 interface ExportModalProps {
   open: boolean;
@@ -42,6 +46,13 @@ export function ExportModal({
   const webmOk = isWebmFallbackSupported();
   const dims = getCanvasDimensions(aspectRatio, config.resolution);
   const estFrames = Math.max(1, Math.ceil(durationSec * config.fps));
+  const estSizeMb = estimateExportSizeMb(
+    dims.width,
+    dims.height,
+    config,
+    durationSec,
+    hasAudioTrack && config.includeAudio
+  );
   const isBusy =
     progress.status === 'preparing' ||
     progress.status === 'rendering' ||
@@ -143,16 +154,16 @@ export function ExportModal({
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium text-[#9DA7B8]">Taxa de quadros</label>
-                <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
-                  {([24, 30] as const).map((fps) => (
+                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+                  {([24, 30, 60] as const).map((fps) => (
                     <button
                       key={fps}
                       onClick={() => onConfigChange({ ...config, fps })}
-                      className={`rounded-md px-2 py-2 font-mono text-xs tabular-nums transition-colors ${
+                      className={`rounded-md px-1.5 py-2 font-mono text-xs tabular-nums transition-colors ${
                         config.fps === fps ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
                       }`}
                     >
-                      {fps} fps
+                      {fps}
                     </button>
                   ))}
                 </div>
@@ -201,7 +212,9 @@ export function ExportModal({
             )}
 
             <div className="flex items-center justify-between border-t border-[#222734] pt-4 text-xs text-[#8B95A7]">
-              <span className="font-mono tabular-nums">{estFrames} quadros totais</span>
+              <span className="font-mono tabular-nums">
+                {estFrames} quadros · ~{estSizeMb.toFixed(1)} MB
+              </span>
               <span>Processamento local</span>
             </div>
 

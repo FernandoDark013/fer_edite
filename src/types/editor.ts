@@ -80,12 +80,22 @@ export interface PhotoAdjustments {
   brightness: number; // 50..160 (default 100)
   contrast: number; // 50..160 (default 100)
   saturation: number; // 0..200 (default 100)
+  exposure: number; // -50..50 (default 0)
+  temperature: number; // -50..50 (default 0, cool..warm)
+  sepia: number; // 0..100 (default 0)
+  hueRotate: number; // -180..180 deg (default 0)
+  blur: number; // 0..20 px (default 0)
+  opacity: number; // 20..100 % (default 100)
   rotation: 0 | 90 | 180 | 270;
   flipH: boolean;
   fitMode: FitMode;
   focalPoint: FocalPoint;
   transitionIn: TransitionType;
-  cropZoom: number; // 100..200 (default 100)
+  cropZoom: number; // 100..250 (default 100)
+  panX: number; // -100..100 (default 0)
+  panY: number; // -100..100 (default 0)
+  fadeIn: number; // 0..2 sec (default 0)
+  fadeOut: number; // 0..2 sec (default 0)
 }
 
 export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
@@ -93,12 +103,22 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   brightness: 100,
   contrast: 100,
   saturation: 100,
+  exposure: 0,
+  temperature: 0,
+  sepia: 0,
+  hueRotate: 0,
+  blur: 0,
+  opacity: 100,
   rotation: 0,
   flipH: false,
   fitMode: 'cover',
   focalPoint: 'center',
   transitionIn: 'auto',
   cropZoom: 100,
+  panX: 0,
+  panY: 0,
+  fadeIn: 0,
+  fadeOut: 0,
 };
 
 export interface PhotoItem {
@@ -129,6 +149,9 @@ export interface PhotoItem {
   clipVolume?: number;
   clipMuted?: boolean;
   keepOriginalAudio?: boolean;
+  /** Per-clip audio fade-in/out in seconds */
+  audioFadeIn?: number;
+  audioFadeOut?: number;
   /** Optional decoded audio track from the video clip for export mixing */
   audioBuffer?: AudioBuffer;
 }
@@ -252,7 +275,7 @@ export interface SlideState {
 export interface ExportConfig {
   format: ExportFormat;
   resolution: ResolutionPreset;
-  fps: 24 | 30;
+  fps: 24 | 30 | 60;
   quality: 'standard' | 'high';
   includeAudio: boolean;
 }
