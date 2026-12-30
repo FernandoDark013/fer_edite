@@ -29,6 +29,15 @@ export function StylePreviewThumb({ styleId, palette }: StylePreviewThumbProps) 
       </defs>
       <rect width="88" height="52" rx="4" fill={`url(#${gradId})`} />
 
+      {styleId === 'original' && (
+        <>
+          <rect x="0" y="0" width="88" height="52" rx="4" fill="#171c28" />
+          <path d="M18 39 L35 21 L49 33 L58 25 L72 39 Z" fill="#2c364c" />
+          <circle cx="60" cy="15" r="4.5" fill="#4b5a78" />
+          <rect x="1" y="1" width="86" height="50" rx="3.5" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="1" />
+        </>
+      )}
+
       {styleId === 'carousel' && (
         <>
           <rect x="8" y="14" width="18" height="24" rx="2.5" fill="#1e2436" stroke={accentA} strokeOpacity="0.65" strokeWidth="1" opacity="0.7" />

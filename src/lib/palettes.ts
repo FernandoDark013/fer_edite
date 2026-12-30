@@ -4,10 +4,12 @@ import type {
   CropAspectPreset,
   DurationMode,
   EffectId,
+  MotionPreset,
   PaletteId,
   PhotoFilterId,
   ProjectSettings,
   ResolutionPreset,
+  TransitionSfxType,
   TransitionType,
   VisualStyle,
 } from '../types/editor';
@@ -89,6 +91,7 @@ export const STYLE_CATEGORIES: { id: StyleCategory; label: string }[] = [
 ];
 
 export const STYLE_OPTIONS: StyleOption[] = [
+  { id: 'original', name: 'Original (Limpo)', description: 'Apenas sua foto ou vídeo sem molduras nem efeitos.', category: 'editorial' },
   { id: 'carousel', name: 'Carrossel 3D', description: 'Órbita em profundidade com destaque frontal.', category: 'movimento' },
   { id: 'mosaic', name: 'Mosaico Órbita', description: 'Mídia principal com miniaturas orbitando.', category: 'movimento' },
   { id: 'cube3d', name: 'Cubo 3D', description: 'Rotação lateral estilo cubo entre clipes.', category: 'movimento' },
@@ -155,7 +158,31 @@ export const CROP_ASPECT_OPTIONS: { id: CropAspectPreset; label: string; ratio: 
   { id: '4:3', label: '4:3', ratio: 4 / 3 },
 ];
 
+export const MOTION_PRESET_OPTIONS: { id: MotionPreset; label: string }[] = [
+  { id: 'auto', label: 'Padrão' },
+  { id: 'zoom-in', label: 'Zoom In' },
+  { id: 'zoom-out', label: 'Zoom Out' },
+  { id: 'pan-left', label: 'Pan ←' },
+  { id: 'pan-right', label: 'Pan →' },
+];
+
+export const TRANSITION_SFX_OPTIONS: { id: TransitionSfxType; label: string }[] = [
+  { id: 'none', label: 'Sem som' },
+  { id: 'whoosh', label: 'Whoosh' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'flash', label: 'Flash / Camera' },
+  { id: 'glitch', label: 'Glitch digital' },
+];
+
 export const EFFECT_OPTIONS: { id: EffectId; label: string }[] = [
+  { id: 'bees', label: 'Abelhinhas voando' },
+  { id: 'butterflies', label: 'Borboletas' },
+  { id: 'fireflies', label: 'Vaga-lumes' },
+  { id: 'petals', label: 'Pétalas caindo' },
+  { id: 'bubbles', label: 'Bolhas de sabão' },
+  { id: 'stars', label: 'Estrelas cintilantes' },
+  { id: 'leaves', label: 'Folhas de outono' },
+  { id: 'musicnotes', label: 'Notas musicais' },
   { id: 'particles', label: 'Partículas de luz' },
   { id: 'ghosts', label: 'Fantasmas flutuantes' },
   { id: 'snow', label: 'Neve' },
@@ -193,15 +220,16 @@ export function getCanvasDimensions(
   aspectRatio: AspectRatio,
   resolution: ResolutionPreset
 ): { width: number; height: number } {
+  const is4K = resolution === '4k';
   const isHD = resolution === '1080p';
   switch (aspectRatio) {
     case '1:1':
-      return isHD ? { width: 1080, height: 1080 } : { width: 720, height: 720 };
+      return is4K ? { width: 2160, height: 2160 } : isHD ? { width: 1080, height: 1080 } : { width: 720, height: 720 };
     case '16:9':
-      return isHD ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
+      return is4K ? { width: 3840, height: 2160 } : isHD ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
     case '9:16':
     default:
-      return isHD ? { width: 1080, height: 1920 } : { width: 720, height: 1280 };
+      return is4K ? { width: 2160, height: 3840 } : isHD ? { width: 1080, height: 1920 } : { width: 720, height: 1280 };
   }
 }
 
@@ -209,24 +237,24 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   brandTitle: 'UrsinhO_ArTs-',
   projectName: 'UrsinhO_ArTs-',
   outroAuthor: 'Fernando Dark',
-  visualStyle: 'carousel',
+  visualStyle: 'original',
   styleOptions: {
-    frameGlow: 70,
-    cornerRadius: 20,
-    borderWidth: 3,
-    vignette: 34,
+    frameGlow: 0,
+    cornerRadius: 0,
+    borderWidth: 0,
+    vignette: 0,
   },
   palette: 'neon',
   aspectRatio: '9:16',
   transitionTime: 0.4,
   durationMode: 'medium',
-  kenBurns: 'soft',
-  showParticles: true,
-  showGhosts: true,
-  effects: ['particles', 'ghosts'],
+  kenBurns: 'off',
+  showParticles: false,
+  showGhosts: false,
+  effects: [],
   proEffects: { ...DEFAULT_PRO_EFFECTS },
-  showBrandTitle: true,
-  showProjectBadge: true,
+  showBrandTitle: false,
+  showProjectBadge: false,
   showCaptions: true,
   captionStyle: {
     font: 'sans',
@@ -242,7 +270,7 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
     subtitle: 'Memórias em movimento',
     duration: 2.0,
   },
-  showOutro: true,
+  showOutro: false,
   outroDuration: 1.8,
   background: {
     mode: 'palette',
@@ -268,5 +296,7 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
     fadeOut: 1.0,
     loop: true,
     visualizer: 'bars',
+    autoDucking: false,
+    transitionSfx: 'none',
   },
 };

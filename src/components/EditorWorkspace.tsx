@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Eye,
   Film,
   FolderOpen,
   Grid3x3,
@@ -116,6 +117,7 @@ const SHORTCUT_ITEMS: [string, string][] = [
   ['M', 'Silenciar / ativar prévia'],
   ['G', 'Mostrar / ocultar grade guia'],
   ['C', 'Comparar antes / depois'],
+  ['Segurar \\', 'Ver original (segurar)'],
   ['Ctrl + Z / Y', 'Desfazer / Refazer'],
   ['?', 'Abrir / fechar atalhos'],
 ];
@@ -161,6 +163,7 @@ export function EditorWorkspace({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const compareStageRef = useRef<HTMLDivElement | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const openProjInputRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -185,6 +188,7 @@ export function EditorWorkspace({
   const [previewMuted, setPreviewMuted] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+  const [blinkOriginal, setBlinkOriginal] = useState(false);
   const [comparePos, setComparePos] = useState(50);
   const [draggingCompare, setDraggingCompare] = useState(false);
   const [expandPreview, setExpandPreview] = useState(false);
@@ -201,11 +205,36 @@ export function EditorWorkspace({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
+  const [stageBox, setStageBox] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
+
+  useEffect(() => {
+    const el = stageContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageBox({ w: rect.width, h: rect.height });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [expandPreview, isWideScreen]);
+
   const totalDuration = getTotalDuration(photos, settings);
   const dims = getCanvasDimensions(settings.aspectRatio, '720p');
   const scaleFactor = dims.width > PREVIEW_MAX_WIDTH ? PREVIEW_MAX_WIDTH / dims.width : 1;
   const previewW = Math.round(dims.width * scaleFactor);
   const previewH = Math.round(dims.height * scaleFactor);
+
+  // Fit preview frame strictly inside available stage box with zero cropping
+  const stagePad = 24;
+  const availW = Math.max(120, stageBox.w - stagePad);
+  const availH = Math.max(120, stageBox.h - stagePad);
+  const fitScale = Math.min(availW / previewW, availH / previewH);
+  const fitW = Math.max(80, Math.floor(previewW * fitScale));
+  const fitH = Math.max(80, Math.floor(previewH * fitScale));
 
   const stopPreviewAudio = useCallback(() => {
     try {
@@ -305,7 +334,9 @@ export function EditorWorkspace({
       if (!canvas) return;
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) return;
-      renderFrameAtTime(ctx, previewW, previewH, t, photos, settings, renderAssets);
+      renderFrameAtTime(ctx, previewW, previewH, t, photos, settings, renderAssets, {
+        bypassFx: blinkOriginal,
+      });
 
       if (compareMode && beforeCanvasRef.current) {
         const bCtx = beforeCanvasRef.current.getContext('2d', { alpha: false });
@@ -316,7 +347,7 @@ export function EditorWorkspace({
         }
       }
     },
-    [previewW, previewH, photos, settings, renderAssets, compareMode]
+    [previewW, previewH, photos, settings, renderAssets, compareMode, blinkOriginal]
   );
 
   useEffect(() => {
@@ -501,14 +532,27 @@ export function EditorWorkspace({
         e.preventDefault();
         setIsPlaying(false);
         onSplitClipAtTime(currentTime);
+      } else if (e.key === '\\') {
+        e.preventDefault();
+        setBlinkOriginal(true);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         setIsPlaying(false);
         onRemovePhoto(selectedIndex);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === '\\') setBlinkOriginal(false);
+    };
+    const onBlur = () => setBlinkOriginal(false);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [
     photos.length,
     selectedIndex,
@@ -791,6 +835,22 @@ export function EditorWorkspace({
               <SplitSquareHorizontal className="h-3.5 w-3.5" />
             </button>
             <button
+              onPointerDown={() => setBlinkOriginal(true)}
+              onPointerUp={() => setBlinkOriginal(false)}
+              onPointerLeave={() => setBlinkOriginal(false)}
+              onPointerCancel={() => setBlinkOriginal(false)}
+              disabled={photos.length === 0}
+              title="Segure para ver o original sem edição (\)"
+              aria-label="Segurar para ver original"
+              className={`hidden h-8 w-8 items-center justify-center rounded-md disabled:opacity-35 sm:flex ${
+                blinkOriginal
+                  ? 'bg-amber-500/25 text-amber-200'
+                  : 'text-[#9DA7B8] hover:bg-[#1C2230] hover:text-white'
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" />
+            </button>
+            <button
               onClick={() => setShowGrid((g) => !g)}
               title="Grade guia / área segura (G)"
               aria-label="Grade guia"
@@ -833,7 +893,8 @@ export function EditorWorkspace({
 
         {/* Canvas Stage */}
         <div
-          className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 transition-colors ${
+          ref={stageContainerRef}
+          className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 transition-colors ${
             isDraggingFiles ? 'bg-cyan-500/10' : 'bg-[#090B10]'
           }`}
           onDragOver={(e) => {
@@ -876,7 +937,8 @@ export function EditorWorkspace({
           ) : (
             <div
               ref={compareStageRef}
-              className="relative flex max-h-full max-w-full items-center justify-center"
+              style={{ width: fitW, height: fitH }}
+              className="relative shrink-0"
             >
               <canvas
                 ref={canvasRef}
@@ -885,10 +947,15 @@ export function EditorWorkspace({
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
-                className={`block max-h-full max-w-full rounded-lg border border-[#222838] bg-black shadow-2xl ${
+                className={`block h-full w-full rounded-lg border border-[#222838] bg-black shadow-2xl ${
                   settings.overlays.length > 0 && !compareMode ? 'cursor-move touch-none' : ''
                 }`}
               />
+              {blinkOriginal && !compareMode && (
+                <span className="pointer-events-none absolute top-2.5 left-2.5 rounded bg-amber-500/85 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[#170F02] uppercase shadow">
+                  Original
+                </span>
+              )}
               {compareMode && (
                 <>
                   <canvas
@@ -1094,6 +1161,14 @@ export function EditorWorkspace({
           onAddMedia={() => fileInputRef.current?.click()}
           onResizePhoto={(index, dur) => onUpdatePhotoDuration(index, dur)}
           onTrimVideo={(index, trimStart, trimEnd) => onUpdateClipProps(index, { trimStart, trimEnd })}
+          onUpdateTransition={(targetIdx, transitionIn, transitionDuration) =>
+            onUpdatePhotoAdjustments(targetIdx, { transitionIn, transitionDuration })
+          }
+          onApplyTransitionToAll={onApplyTransitionToAll}
+          onPreviewTransition={(timeSec) => {
+            setCurrentTime(timeSec);
+            setIsPlaying(true);
+          }}
         />
       </main>
 

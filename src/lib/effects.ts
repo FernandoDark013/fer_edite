@@ -77,6 +77,101 @@ const SPARK_SEEDS = Array.from({ length: 34 }, (_, i) => ({
   phase: seededRandom(i * 37 + 16) * Math.PI * 2,
 }));
 
+const BEE_SEEDS = Array.from({ length: 6 }, (_, i) => ({
+  cx: 0.18 + seededRandom(i * 41 + 1) * 0.64,
+  cy: 0.16 + seededRandom(i * 41 + 2) * 0.68,
+  rx: 0.22 + seededRandom(i * 41 + 3) * 0.22,
+  ry: 0.1 + seededRandom(i * 41 + 4) * 0.14,
+  fx: 0.42 + seededRandom(i * 41 + 5) * 0.36,
+  fy: 0.78 + seededRandom(i * 41 + 6) * 0.65,
+  phase: seededRandom(i * 41 + 7) * Math.PI * 2,
+  size: 13 + seededRandom(i * 41 + 8) * 7,
+  wingSpeed: 36 + seededRandom(i * 41 + 9) * 14,
+}));
+
+const BUTTERFLY_COLORS = [
+  ['#f472b6', '#fbcfe8'],
+  ['#38bdf8', '#bae6fd'],
+  ['#fbbf24', '#fef08a'],
+  ['#c084fc', '#e9d5ff'],
+  ['#34d399', '#a7f3d0'],
+] as const;
+const BUTTERFLY_SEEDS = Array.from({ length: 5 }, (_, i) => ({
+  x0: seededRandom(i * 43 + 1),
+  y0: 0.15 + seededRandom(i * 43 + 2) * 0.7,
+  speedX: (i % 2 === 0 ? 1 : -1) * (0.09 + seededRandom(i * 43 + 3) * 0.06),
+  waveAmp: 0.06 + seededRandom(i * 43 + 4) * 0.06,
+  waveFreq: 1.4 + seededRandom(i * 43 + 5) * 1.1,
+  flapSpeed: 10 + seededRandom(i * 43 + 6) * 5,
+  size: 14 + seededRandom(i * 43 + 7) * 8,
+  phase: seededRandom(i * 43 + 8) * Math.PI * 2,
+  colors: BUTTERFLY_COLORS[i % BUTTERFLY_COLORS.length],
+}));
+
+const FIREFLY_SEEDS = Array.from({ length: 22 }, (_, i) => ({
+  x0: seededRandom(i * 47 + 1),
+  y0: seededRandom(i * 47 + 2),
+  vx: (seededRandom(i * 47 + 3) - 0.5) * 0.05,
+  vy: (seededRandom(i * 47 + 4) - 0.5) * 0.04,
+  pulseSpeed: 1.8 + seededRandom(i * 47 + 5) * 2.4,
+  phase: seededRandom(i * 47 + 6) * Math.PI * 2,
+  size: 2.2 + seededRandom(i * 47 + 7) * 2.4,
+}));
+
+const PETAL_COLORS = ['#fda4af', '#fbcfe8', '#fecdd3', '#fed7aa'];
+const PETAL_SEEDS = Array.from({ length: 24 }, (_, i) => ({
+  x0: seededRandom(i * 53 + 1),
+  y0: seededRandom(i * 53 + 2),
+  speedY: 0.09 + seededRandom(i * 53 + 3) * 0.1,
+  swayAmp: 0.03 + seededRandom(i * 53 + 4) * 0.04,
+  swayFreq: 1.1 + seededRandom(i * 53 + 5) * 1.3,
+  spin: (seededRandom(i * 53 + 6) - 0.5) * 3.5,
+  size: 6 + seededRandom(i * 53 + 7) * 6,
+  color: PETAL_COLORS[i % PETAL_COLORS.length],
+}));
+
+const BUBBLE_SEEDS = Array.from({ length: 18 }, (_, i) => ({
+  x0: seededRandom(i * 59 + 1),
+  y0: seededRandom(i * 59 + 2),
+  speedY: 0.06 + seededRandom(i * 59 + 3) * 0.08,
+  swayAmp: 0.018 + seededRandom(i * 59 + 4) * 0.025,
+  swayFreq: 1.0 + seededRandom(i * 59 + 5) * 1.4,
+  size: 9 + seededRandom(i * 59 + 6) * 16,
+  alpha: 0.35 + seededRandom(i * 59 + 7) * 0.35,
+}));
+
+const STAR_SEEDS = Array.from({ length: 26 }, (_, i) => ({
+  x: 0.05 + seededRandom(i * 61 + 1) * 0.9,
+  y: 0.05 + seededRandom(i * 61 + 2) * 0.9,
+  speed: 1.5 + seededRandom(i * 61 + 3) * 2.8,
+  phase: seededRandom(i * 61 + 4) * Math.PI * 2,
+  size: 7 + seededRandom(i * 61 + 5) * 11,
+  warm: seededRandom(i * 61 + 6) > 0.45,
+}));
+
+const LEAF_COLORS = ['#d97706', '#ea580c', '#eab308', '#b45309', '#dc2626'];
+const LEAF_SEEDS = Array.from({ length: 20 }, (_, i) => ({
+  x0: seededRandom(i * 67 + 1),
+  y0: seededRandom(i * 67 + 2),
+  speedY: 0.1 + seededRandom(i * 67 + 3) * 0.1,
+  swayAmp: 0.04 + seededRandom(i * 67 + 4) * 0.045,
+  swayFreq: 1.0 + seededRandom(i * 67 + 5) * 1.2,
+  spin: (seededRandom(i * 67 + 6) - 0.5) * 2.8,
+  size: 8 + seededRandom(i * 67 + 7) * 7,
+  color: LEAF_COLORS[i % LEAF_COLORS.length],
+}));
+
+const MUSIC_SEEDS = Array.from({ length: 12 }, (_, i) => ({
+  x0: 0.08 + seededRandom(i * 71 + 1) * 0.84,
+  y0: seededRandom(i * 71 + 2),
+  speedY: 0.08 + seededRandom(i * 71 + 3) * 0.07,
+  swayAmp: 0.025 + seededRandom(i * 71 + 4) * 0.03,
+  swayFreq: 1.4 + seededRandom(i * 71 + 5) * 1.2,
+  size: 20 + seededRandom(i * 71 + 6) * 12,
+  symbol: i % 2 === 0 ? '♪' : '♫',
+  alpha: 0.5 + seededRandom(i * 71 + 7) * 0.35,
+}));
+
 export function drawEffectsLayer(
   ctx: CanvasRenderingContext2D,
   effects: Set<EffectId>,
@@ -290,6 +385,285 @@ export function drawEffectsLayer(
       const bright = seededRandom(tick * 149 + i * 13) > 0.5;
       ctx.fillStyle = bright ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
       ctx.fillRect(gx, gy, 2.2 * s, 2.2 * s);
+    }
+    ctx.restore();
+  }
+
+  // Abelhinhas voando com trilha de pólen e asas batendo
+  if (effects.has('bees')) {
+    for (const b of BEE_SEEDS) {
+      const posAt = (time: number) => ({
+        x: (b.cx + Math.sin(time * b.fx + b.phase) * b.rx) * width,
+        y: (b.cy + Math.sin(time * b.fy + b.phase * 1.3) * b.ry) * height,
+      });
+
+      const curr = posAt(t);
+      const prev = posAt(t - 0.04);
+      const movingRight = curr.x >= prev.x;
+      const tilt = Math.max(-0.35, Math.min(0.35, (curr.y - prev.y) / Math.max(4, Math.abs(curr.x - prev.x) + 4) * 0.65));
+      const sz = b.size * s;
+      const flap = 0.55 + 0.45 * Math.sin(t * b.wingSpeed + b.phase);
+
+      // Soft dashed pollen trail behind the bee
+      ctx.save();
+      for (let d = 1; d <= 5; d++) {
+        const pt = posAt(t - d * 0.09);
+        ctx.globalAlpha = (0.48 - d * 0.08);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(1.2, (3.2 - d * 0.4) * s), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(curr.x, curr.y);
+      if (!movingRight) ctx.scale(-1, 1);
+      ctx.rotate(movingRight ? tilt : -tilt);
+
+      // Translucent fluttering wings
+      ctx.fillStyle = 'rgba(240, 249, 255, 0.82)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = Math.max(0.8, 1 * s);
+      ctx.save();
+      ctx.translate(-sz * 0.12, -sz * 0.42);
+      ctx.rotate(-0.45 + flap * 0.55);
+      ctx.beginPath();
+      ctx.ellipse(-sz * 0.12, -sz * 0.25, sz * 0.34, sz * 0.52, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(sz * 0.08, -sz * 0.36);
+      ctx.rotate(0.25 - flap * 0.45);
+      ctx.beginPath();
+      ctx.ellipse(sz * 0.06, -sz * 0.22, sz * 0.28, sz * 0.42, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Tiny stinger
+      ctx.fillStyle = '#292524';
+      ctx.beginPath();
+      ctx.moveTo(-sz * 0.92, 0);
+      ctx.lineTo(-sz * 1.25, -sz * 0.14);
+      ctx.lineTo(-sz * 1.25, sz * 0.14);
+      ctx.closePath();
+      ctx.fill();
+
+      // Golden oval body + dark stripes clipped cleanly
+      ctx.save();
+      ctx.shadowColor = 'rgba(250, 204, 21, 0.45)';
+      ctx.shadowBlur = 8 * s;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sz, sz * 0.66, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.clip();
+
+      ctx.fillStyle = '#292524';
+      ctx.fillRect(-sz * 0.62, -sz * 0.7, sz * 0.26, sz * 1.4);
+      ctx.fillRect(-sz * 0.14, -sz * 0.7, sz * 0.26, sz * 1.4);
+      ctx.restore();
+
+      // Outline + cute eye & smile
+      ctx.strokeStyle = 'rgba(41, 37, 36, 0.85)';
+      ctx.lineWidth = Math.max(1, 1.3 * s);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sz, sz * 0.66, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#1c1917';
+      ctx.beginPath();
+      ctx.arc(sz * 0.52, -sz * 0.14, sz * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sz * 0.56, -sz * 0.18, sz * 0.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#1c1917';
+      ctx.lineWidth = Math.max(0.8, 1.1 * s);
+      ctx.beginPath();
+      ctx.arc(sz * 0.58, sz * 0.06, sz * 0.16, 0.2, Math.PI * 0.75);
+      ctx.stroke();
+
+      // Tiny antennae
+      ctx.beginPath();
+      ctx.moveTo(sz * 0.62, -sz * 0.52);
+      ctx.quadraticCurveTo(sz * 0.82, -sz * 0.88, sz * 0.98, -sz * 0.76);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  // Borboletas coloridas
+  if (effects.has('butterflies')) {
+    for (const bf of BUTTERFLY_SEEDS) {
+      const progress = (((bf.x0 + bf.speedX * t) % 1.24) + 1.24) % 1.24;
+      const x = bf.speedX > 0 ? (progress - 0.12) * width : (1.12 - progress) * width;
+      const y = (bf.y0 + Math.sin(t * bf.waveFreq + bf.phase) * bf.waveAmp) * height;
+      const sz = bf.size * s;
+      const flap = 0.28 + 0.72 * Math.abs(Math.sin(t * bf.flapSpeed + bf.phase));
+      const [c1, c2] = bf.colors;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(t * bf.waveFreq + bf.phase) * 0.25);
+
+      ctx.fillStyle = c1;
+      ctx.shadowColor = c1;
+      ctx.shadowBlur = 10 * s;
+      ctx.beginPath();
+      ctx.ellipse(-sz * 0.45 * flap, -sz * 0.25, sz * 0.62 * flap, sz * 0.42, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(sz * 0.45 * flap, -sz * 0.25, sz * 0.62 * flap, sz * 0.42, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = c2;
+      ctx.beginPath();
+      ctx.ellipse(-sz * 0.34 * flap, sz * 0.28, sz * 0.42 * flap, sz * 0.32, 0.45, 0, Math.PI * 2);
+      ctx.ellipse(sz * 0.34 * flap, sz * 0.28, sz * 0.42 * flap, sz * 0.32, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#1e1b4b';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sz * 0.11, sz * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Vaga-lumes brilhando suavemente
+  if (effects.has('fireflies')) {
+    for (const ff of FIREFLY_SEEDS) {
+      const x = ((((ff.x0 + ff.vx * t + Math.sin(t * 0.8 + ff.phase) * 0.04) % 1) + 1) % 1) * width;
+      const y = ((((ff.y0 + ff.vy * t + Math.cos(t * 0.7 + ff.phase) * 0.04) % 1) + 1) % 1) * height;
+      const glow = 0.2 + 0.8 * Math.pow(0.5 + 0.5 * Math.sin(t * ff.pulseSpeed + ff.phase), 2);
+      const r = ff.size * s * (2.6 + glow * 1.8);
+      ctx.save();
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, `rgba(254, 249, 195, ${glow})`);
+      grad.addColorStop(0.45, `rgba(190, 242, 100, ${glow * 0.45})`);
+      grad.addColorStop(1, 'rgba(190, 242, 100, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Pétalas delicadas caindo
+  if (effects.has('petals')) {
+    for (const pt of PETAL_SEEDS) {
+      const y = (((pt.y0 + pt.speedY * t) % 1.12) - 0.06) * height;
+      const x = ((((pt.x0 + Math.sin(t * pt.swayFreq + pt.y0 * 10) * pt.swayAmp) % 1) + 1) % 1) * width;
+      const sz = pt.size * s;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(t * pt.spin + pt.y0 * 6);
+      ctx.fillStyle = pt.color;
+      ctx.globalAlpha = 0.82;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, sz, sz * 0.52, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Bolhas de sabão subindo
+  if (effects.has('bubbles')) {
+    for (const bb of BUBBLE_SEEDS) {
+      const y = (1.08 - ((bb.y0 + bb.speedY * t) % 1.18)) * height;
+      const x = ((((bb.x0 + Math.sin(t * bb.swayFreq + bb.y0 * 8) * bb.swayAmp) % 1) + 1) % 1) * width;
+      const r = bb.size * s;
+      ctx.save();
+      ctx.globalAlpha = bb.alpha;
+      const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.08, x, y, r);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+      grad.addColorStop(0.65, 'rgba(186, 230, 253, 0.14)');
+      grad.addColorStop(0.92, 'rgba(244, 114, 182, 0.38)');
+      grad.addColorStop(1, 'rgba(103, 232, 249, 0.65)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = Math.max(0.8, 1 * s);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Estrelas cintilantes de 4 pontas
+  if (effects.has('stars')) {
+    for (const st of STAR_SEEDS) {
+      const twinkle = Math.pow(0.5 + 0.5 * Math.sin(t * st.speed + st.phase), 3);
+      if (twinkle < 0.08) continue;
+      const x = st.x * width;
+      const y = st.y * height;
+      const sz = st.size * s * (0.45 + twinkle * 0.75);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.globalAlpha = twinkle * 0.92;
+      ctx.fillStyle = st.warm ? '#fef08a' : '#e0f2fe';
+      ctx.shadowColor = st.warm ? '#facc15' : '#38bdf8';
+      ctx.shadowBlur = 12 * s;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz);
+      ctx.quadraticCurveTo(sz * 0.16, -sz * 0.16, sz, 0);
+      ctx.quadraticCurveTo(sz * 0.16, sz * 0.16, 0, sz);
+      ctx.quadraticCurveTo(-sz * 0.16, sz * 0.16, -sz, 0);
+      ctx.quadraticCurveTo(-sz * 0.16, -sz * 0.16, 0, -sz);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Folhas de outono
+  if (effects.has('leaves')) {
+    for (const lf of LEAF_SEEDS) {
+      const y = (((lf.y0 + lf.speedY * t) % 1.14) - 0.07) * height;
+      const x = ((((lf.x0 + Math.sin(t * lf.swayFreq + lf.y0 * 9) * lf.swayAmp) % 1) + 1) % 1) * width;
+      const sz = lf.size * s;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(t * lf.spin + lf.x0 * 6);
+      ctx.fillStyle = lf.color;
+      ctx.globalAlpha = 0.88;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz);
+      ctx.quadraticCurveTo(sz * 0.85, -sz * 0.15, 0, sz);
+      ctx.quadraticCurveTo(-sz * 0.85, -sz * 0.15, 0, -sz);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(69, 26, 3, 0.45)';
+      ctx.lineWidth = Math.max(0.7, 0.9 * s);
+      ctx.beginPath();
+      ctx.moveTo(0, -sz * 0.75);
+      ctx.lineTo(0, sz * 0.8);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Notas musicais flutuando
+  if (effects.has('musicnotes')) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const mn of MUSIC_SEEDS) {
+      const y = (1.08 - ((mn.y0 + mn.speedY * t) % 1.18)) * height;
+      const x = ((((mn.x0 + Math.sin(t * mn.swayFreq + mn.y0 * 10) * mn.swayAmp) % 1) + 1) % 1) * width;
+      ctx.globalAlpha = mn.alpha;
+      ctx.font = `700 ${Math.round(mn.size * s)}px system-ui, sans-serif`;
+      ctx.fillStyle = accentB;
+      ctx.shadowColor = accentA;
+      ctx.shadowBlur = 10 * s;
+      ctx.fillText(mn.symbol, x, y);
     }
     ctx.restore();
   }

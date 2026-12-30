@@ -60,7 +60,10 @@ export function needsPixelAdjustmentPass(adj: PhotoAdjustments): boolean {
     (adj.vibrance ?? 0) !== 0 ||
     (adj.shadows ?? 0) !== 0 ||
     (adj.highlights ?? 0) !== 0 ||
-    (adj.sharpen ?? 0) > 0
+    (adj.sharpen ?? 0) > 0 ||
+    (adj.gradeShadowsTint ?? 0) !== 0 ||
+    (adj.gradeMidtonesWarmth ?? 0) !== 0 ||
+    (adj.gradeHighlightsTint ?? 0) !== 0
   );
 }
 
@@ -79,6 +82,9 @@ function applyPixelAdjustmentsToImageData(
   const vibrance = (adj.vibrance ?? 0) / 100; // -1..1
   const shadows = (adj.shadows ?? 0) / 50; // -1..1
   const highlights = (adj.highlights ?? 0) / 50; // -1..1
+  const gShad = (adj.gradeShadowsTint ?? 0) / 50; // -1 cool teal .. +1 warm amber
+  const gMid = (adj.gradeMidtonesWarmth ?? 0) / 50; // -1 cool/green .. +1 warm/magenta
+  const gHigh = (adj.gradeHighlightsTint ?? 0) / 50; // -1 cool blue .. +1 warm gold
   const filterId: PhotoFilterId = adj.filter;
   const fi = Math.max(0, Math.min(1, (adj.filterIntensity ?? 100) / 100));
 
@@ -171,6 +177,29 @@ function applyPixelAdjustmentsToImageData(
       }
     }
 
+    // 2b. 3-way cinematic Color Grading (Shadows / Midtones / Highlights balance)
+    if (gShad !== 0 || gMid !== 0 || gHigh !== 0) {
+      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (gShad !== 0) {
+        const wS = Math.pow(1 - l, 2.0);
+        r += gShad * 28 * wS;
+        g -= gShad * 6 * wS;
+        b -= gShad * 30 * wS;
+      }
+      if (gMid !== 0) {
+        const wM = Math.max(0, 1 - Math.abs(l - 0.5) * 2.2);
+        r += gMid * 24 * wM;
+        g += gMid * 6 * wM;
+        b -= gMid * 24 * wM;
+      }
+      if (gHigh !== 0) {
+        const wH = Math.pow(l, 1.8);
+        r += gHigh * 30 * wH;
+        g += gHigh * 12 * wH;
+        b -= gHigh * 28 * wH;
+      }
+    }
+
     // 3. Vibrance (smart saturation: boosts muted colors more than already saturated ones)
     if (vibrance !== 0) {
       const maxC = Math.max(r, g, b);
@@ -233,7 +262,7 @@ export function getPixelAdjustedSource(
 
   const key = isVideo
     ? ''
-    : `${cacheId}|${w}x${h}|${adj.filter}|${adj.filterIntensity ?? 100}|${adj.vibrance ?? 0}|${adj.shadows ?? 0}|${adj.highlights ?? 0}|${adj.sharpen ?? 0}`;
+    : `${cacheId}|${w}x${h}|${adj.filter}|${adj.filterIntensity ?? 100}|${adj.vibrance ?? 0}|${adj.shadows ?? 0}|${adj.highlights ?? 0}|${adj.sharpen ?? 0}|${adj.gradeShadowsTint ?? 0}|${adj.gradeMidtonesWarmth ?? 0}|${adj.gradeHighlightsTint ?? 0}`;
 
   if (key && clipFxCache.has(key)) {
     return clipFxCache.get(key)!;

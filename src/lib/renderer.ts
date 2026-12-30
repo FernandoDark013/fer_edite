@@ -1651,85 +1651,193 @@ function drawOutroCard(
   ctx.restore();
 }
 
-// Per-slide WebGL GLSL transition with graceful Canvas2D fallback
+function drawBackgroundForStyle(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  settings: ProjectSettings,
+  assets: RenderAssets
+): void {
+  if (settings.visualStyle === 'original' && settings.background.mode === 'palette') {
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    drawBackground(ctx, width, height, settings, assets);
+  }
+}
+
+function drawVisualStyleById(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  palette: (typeof PALETTES)[keyof typeof PALETTES],
+  settings: ProjectSettings
+): void {
+  switch (settings.visualStyle) {
+    case 'original':
+      drawOriginalStyle(ctx, photos, slideState, layout, kbAmount);
+      break;
+    case 'mosaic':
+      drawMosaicStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+      break;
+    case 'polaroid':
+      drawPolaroidStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
+      break;
+    case 'filmstrip':
+      drawFilmStripStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
+      break;
+    case 'zoomflash':
+      drawZoomFlashStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+      break;
+    case 'blurred':
+      drawBlurredBackdropStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB);
+      break;
+    case 'cube3d':
+      drawCube3DStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+      break;
+    case 'magazine':
+      drawMagazineStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA);
+      break;
+    case 'glitch':
+      drawGlitchStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+      break;
+    case 'split':
+      drawSplitStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+      break;
+    case 'cinema':
+      drawCinemaStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
+      break;
+    case 'neonframe':
+      drawNeonFrameStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
+      break;
+    case 'collage':
+      drawCollageStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
+      break;
+    case 'mirror':
+      drawMirrorStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
+      break;
+    case 'carousel':
+    default:
+      drawCarouselStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+      break;
+  }
+}
+
+// Per-slide WebGL GLSL transition rendering complete styled frames (no style snapping!)
 function applyCustomTransitionOverlay(
   ctx: CanvasRenderingContext2D,
   photos: PhotoItem[],
   slideState: SlideState,
-  layout: LayoutMetrics
-): void {
-  if (!slideState.inTransition) return;
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  palette: (typeof PALETTES)[keyof typeof PALETTES],
+  settings: ProjectSettings,
+  assets: RenderAssets
+): boolean {
+  if (!slideState.inTransition) return false;
   const fromPhoto = photos[slideState.fromIndex];
   const toPhoto = photos[slideState.toIndex];
   const tr = toPhoto?.adjustments.transitionIn ?? 'auto';
-  if (tr === 'auto' || !fromPhoto || !toPhoto) return;
+  if (tr === 'auto' || !fromPhoto || !toPhoto) return false;
 
-  // Attempt GPU WebGL GLSL shader transition first
   const sFrom = ensureTransScratch('from', layout.width, layout.height);
   const sTo = ensureTransScratch('to', layout.width, layout.height);
-  if (sFrom && sTo) {
-    const [fromCanvas, fCtx] = sFrom;
-    const [toCanvas, tCtx] = sTo;
-    fCtx.fillStyle = '#090b10';
-    fCtx.fillRect(0, 0, layout.width, layout.height);
-    drawImageTransformed(fCtx, fromPhoto, 0, 0, layout.width, layout.height);
+  if (!sFrom || !sTo) return false;
 
-    tCtx.fillStyle = '#090b10';
-    tCtx.fillRect(0, 0, layout.width, layout.height);
-    drawImageTransformed(tCtx, toPhoto, 0, 0, layout.width, layout.height);
+  const [fromCanvas, fCtx] = sFrom;
+  const [toCanvas, tCtx] = sTo;
 
-    const rendered = renderWebGLTransition(
-      ctx,
-      fromCanvas,
-      toCanvas,
-      tr,
-      slideState.transitionProgress,
-      layout.width,
-      layout.height
-    );
-    if (rendered) return;
-  }
+  const fromState: SlideState = {
+    ...slideState,
+    effectiveIndex: slideState.fromIndex,
+    currentPhotoIndex: slideState.fromIndex,
+    toIndex: slideState.fromIndex,
+    isPaused: true,
+    inTransition: false,
+    transitionProgress: 1,
+    easedProgress: 1,
+    timeInPhoto: slideState.photoDuration,
+  };
 
-  // Graceful Canvas2D fallback if WebGL is unavailable
+  const toState: SlideState = {
+    ...slideState,
+    effectiveIndex: slideState.toIndex,
+    currentPhotoIndex: slideState.toIndex,
+    fromIndex: slideState.toIndex,
+    isPaused: true,
+    inTransition: false,
+    transitionProgress: 1,
+    easedProgress: 1,
+    timeInPhoto: 0,
+  };
+
+  // Render complete styled frames (background + visualStyle) so transitions never glitch the layout
+  drawBackgroundForStyle(fCtx, layout.width, layout.height, settings, assets);
+  drawVisualStyleById(fCtx, photos, fromState, layout, t, kbAmount, palette, settings);
+
+  drawBackgroundForStyle(tCtx, layout.width, layout.height, settings, assets);
+  drawVisualStyleById(tCtx, photos, toState, layout, t, kbAmount, palette, settings);
+
+  // Attempt GPU WebGL GLSL shader transition first
+  const rendered = renderWebGLTransition(
+    ctx,
+    fromCanvas,
+    toCanvas,
+    tr,
+    slideState.transitionProgress,
+    layout.width,
+    layout.height
+  );
+  if (rendered) return true;
+
+  // Graceful Canvas2D fallback using the rendered styled frames (preserves style cleanly)
   const p = slideState.easedProgress;
+  ctx.drawImage(fromCanvas, 0, 0, layout.width, layout.height);
+
   if (tr === 'flash') {
-    const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.88;
+    if (p >= 0.5) ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
+    const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.9;
     ctx.fillStyle = `rgba(255,255,255,${a})`;
     ctx.fillRect(0, 0, layout.width, layout.height);
   } else if (tr === 'fadeblack') {
+    if (p >= 0.5) ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     const a = Math.sin(slideState.transitionProgress * Math.PI);
     ctx.fillStyle = `rgba(0,0,0,${a})`;
     ctx.fillRect(0, 0, layout.width, layout.height);
   } else if (tr === 'fade' || tr === 'lumafade' || tr === 'blur' || tr === 'pixelate' || tr === 'morph') {
     ctx.save();
     ctx.globalAlpha = p;
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'slide' || tr === 'whippan') {
     const offset = (1 - p) * layout.width;
-    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, offset, 0, layout.width, layout.height);
   } else if (tr === 'slide-right') {
     const offset = -(1 - p) * layout.width;
-    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, offset, 0, layout.width, layout.height);
   } else if (tr === 'slide-up') {
     const offset = (1 - p) * layout.height;
-    drawImageTransformed(ctx, toPhoto, 0, offset, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, offset, layout.width, layout.height);
   } else if (tr === 'slide-down') {
     const offset = -(1 - p) * layout.height;
-    drawImageTransformed(ctx, toPhoto, 0, offset, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, offset, layout.width, layout.height);
   } else if (tr === 'wipe' || tr === 'pagecurl') {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, layout.width * p, layout.height);
     ctx.clip();
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'mask-circle') {
     ctx.save();
     ctx.beginPath();
     ctx.arc(layout.width / 2, layout.height / 2, Math.hypot(layout.width, layout.height) * 0.6 * p, 0, Math.PI * 2);
     ctx.clip();
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'mask-diamond') {
     const r = (layout.width + layout.height) * 0.6 * p;
@@ -1741,7 +1849,7 @@ function applyCustomTransitionOverlay(
     ctx.lineTo(layout.width / 2 - r, layout.height / 2);
     ctx.closePath();
     ctx.clip();
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'zoom' || tr === 'zoomblur' || tr === 'zoom-out') {
     const scale = tr === 'zoom-out' ? 0.75 + p * 0.25 : 1.35 - p * 0.35;
@@ -1750,7 +1858,7 @@ function applyCustomTransitionOverlay(
     ctx.translate(layout.width / 2, layout.height / 2);
     ctx.scale(scale, scale);
     ctx.translate(-layout.width / 2, -layout.height / 2);
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'spin') {
     ctx.save();
@@ -1758,13 +1866,77 @@ function applyCustomTransitionOverlay(
     ctx.translate(layout.width / 2, layout.height / 2);
     ctx.rotate((1 - p) * 0.45);
     ctx.translate(-layout.width / 2, -layout.height / 2);
-    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, 0, 0, layout.width, layout.height);
     ctx.restore();
   } else if (tr === 'glitch') {
     ctx.save();
     ctx.globalAlpha = p;
-    drawImageTransformed(ctx, toPhoto, Math.sin(p * 30) * 16, 0, layout.width, layout.height);
+    ctx.drawImage(toCanvas, Math.sin(p * 30) * 16, 0, layout.width, layout.height);
     ctx.restore();
+  }
+  return true;
+}
+
+// ==================== ORIGINAL / CLEAN MEDIA MODE ====================
+
+function easeInOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+function getClipMotionTransform(
+  photo: PhotoItem,
+  ratio: number,
+  kbAmount: number
+): { zoom: number; panRatioX: number } {
+  const eased = easeInOutCubic(ratio);
+  const preset = photo.adjustments.motionPreset ?? 'auto';
+  if (preset === 'zoom-in') {
+    return { zoom: 1 + 0.16 * eased, panRatioX: 0 };
+  }
+  if (preset === 'zoom-out') {
+    return { zoom: 1.16 - 0.16 * eased, panRatioX: 0 };
+  }
+  if (preset === 'pan-left') {
+    return { zoom: 1.12, panRatioX: -0.75 + 1.5 * eased };
+  }
+  if (preset === 'pan-right') {
+    return { zoom: 1.12, panRatioX: 0.75 - 1.5 * eased };
+  }
+  return { zoom: 1 + kbAmount * eased, panRatioX: 0 };
+}
+
+function drawOriginalStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number
+): void {
+  const { width, height } = layout;
+  const fromPhoto = photos[slideState.fromIndex];
+  const toPhoto = photos[slideState.toIndex];
+  const current = photos[slideState.currentPhotoIndex];
+
+  if (slideState.inTransition && fromPhoto && toPhoto && fromPhoto !== toPhoto) {
+    const p = slideState.easedProgress;
+    const mFrom = getClipMotionTransform(fromPhoto, 1, kbAmount);
+    const mTo = getClipMotionTransform(toPhoto, 0, kbAmount);
+    ctx.save();
+    drawImageTransformed(ctx, fromPhoto, 0, 0, width, height, mFrom.zoom, mFrom.panRatioX);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, p));
+    drawImageTransformed(ctx, toPhoto, 0, 0, width, height, mTo.zoom, mTo.panRatioX);
+    ctx.restore();
+    return;
+  }
+
+  if (current) {
+    const ratio = slideState.timeInPhoto / Math.max(0.01, slideState.photoDuration);
+    const m = getClipMotionTransform(current, ratio, kbAmount);
+    drawImageTransformed(ctx, current, 0, 0, width, height, m.zoom, m.panRatioX);
   }
 }
 
@@ -1791,7 +1963,7 @@ export function renderFrameAtTime(
   if (settings.showParticles) effectSet.add('particles');
   if (settings.showGhosts) effectSet.add('ghosts');
 
-  drawBackground(ctx, width, height, settings, assets);
+  drawBackgroundForStyle(ctx, width, height, settings, assets);
   drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'back');
 
   const energy = sampleAudioEnergy(assets.audioTrack ?? null, settings.audio, t);
@@ -1816,53 +1988,20 @@ export function renderFrameAtTime(
   }
 
   if (photos.length > 0) {
-    switch (settings.visualStyle) {
-      case 'mosaic':
-        drawMosaicStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
-        break;
-      case 'polaroid':
-        drawPolaroidStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
-        break;
-      case 'filmstrip':
-        drawFilmStripStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
-        break;
-      case 'zoomflash':
-        drawZoomFlashStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
-        break;
-      case 'blurred':
-        drawBlurredBackdropStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB);
-        break;
-      case 'cube3d':
-        drawCube3DStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
-        break;
-      case 'magazine':
-        drawMagazineStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA);
-        break;
-      case 'glitch':
-        drawGlitchStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
-        break;
-      case 'split':
-        drawSplitStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
-        break;
-      case 'cinema':
-        drawCinemaStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
-        break;
-      case 'neonframe':
-        drawNeonFrameStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
-        break;
-      case 'collage':
-        drawCollageStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB, settings);
-        break;
-      case 'mirror':
-        drawMirrorStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
-        break;
-      case 'carousel':
-      default:
-        drawCarouselStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
-        break;
+    const handledCustomTransition = applyCustomTransitionOverlay(
+      ctx,
+      photos,
+      slideState,
+      layout,
+      t,
+      kbAmount,
+      palette,
+      settings,
+      assets
+    );
+    if (!handledCustomTransition) {
+      drawVisualStyleById(ctx, photos, slideState, layout, t, kbAmount, palette, settings);
     }
-
-    applyCustomTransitionOverlay(ctx, photos, slideState, layout);
 
     if (settings.showCaptions) {
       const current = photos[slideState.currentPhotoIndex];

@@ -8,13 +8,17 @@ import {
   ImagePlus,
   Minus,
   Music,
+  Play,
   Plus,
   Scissors,
+  Shuffle,
   Trash2,
   Type,
   X,
 } from 'lucide-react';
-import type { LoadedAudioTrack, PhotoItem, ProjectSettings } from '../types/editor';
+import type { LoadedAudioTrack, PhotoItem, ProjectSettings, TransitionType } from '../types/editor';
+import { detectAudioBeatTimestamps } from '../lib/audio';
+import { TRANSITION_TYPE_OPTIONS } from '../lib/palettes';
 import { buildTimelineSegments } from '../lib/timeline';
 
 interface ProTimelineProps {
@@ -35,6 +39,13 @@ interface ProTimelineProps {
   onAddMedia: () => void;
   onResizePhoto: (index: number, durationOverride: number) => void;
   onTrimVideo: (index: number, trimStart: number, trimEnd: number) => void;
+  onUpdateTransition: (
+    targetClipIndex: number,
+    transitionIn: TransitionType,
+    transitionDuration?: number
+  ) => void;
+  onApplyTransitionToAll: (sourceClipIndex: number) => void;
+  onPreviewTransition: (timeSec: number) => void;
 }
 
 const MIN_PX_PER_SEC = 34;
@@ -77,6 +88,9 @@ export function ProTimeline({
   onAddMedia,
   onResizePhoto,
   onTrimVideo,
+  onUpdateTransition,
+  onApplyTransitionToAll,
+  onPreviewTransition,
 }: ProTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [pxPerSec, setPxPerSec] = useState(68);
@@ -84,8 +98,31 @@ export function ProTimeline({
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [trimDrag, setTrimDrag] = useState<TrimDragState | null>(null);
+  const [transitionModalIndex, setTransitionModalIndex] = useState<number | null>(null);
 
   const { segments } = useMemo(() => buildTimelineSegments(photos, settings), [photos, settings]);
+
+  const activeModalTarget =
+    transitionModalIndex !== null && transitionModalIndex > 0 && transitionModalIndex < photos.length
+      ? transitionModalIndex
+      : null;
+  const activeFromPhoto = activeModalTarget !== null ? photos[activeModalTarget - 1] : undefined;
+  const activeToPhoto = activeModalTarget !== null ? photos[activeModalTarget] : undefined;
+  const activeFromSeg = activeModalTarget !== null ? segments[activeModalTarget - 1] : undefined;
+  const activeTr: TransitionType = activeToPhoto?.adjustments.transitionIn ?? 'auto';
+  const activeTrDur = activeToPhoto?.adjustments.transitionDuration ?? settings.transitionTime;
+  const groupedTransitions = useMemo(() => {
+    const groups: { category: string; items: typeof TRANSITION_TYPE_OPTIONS }[] = [];
+    for (const item of TRANSITION_TYPE_OPTIONS) {
+      let g = groups.find((x) => x.category === item.category);
+      if (!g) {
+        g = { category: item.category, items: [] };
+        groups.push(g);
+      }
+      g.items.push(item);
+    }
+    return groups;
+  }, []);
 
   const videoCount = photos.filter((p) => p.mediaType === 'video').length;
   const imageCount = photos.length - videoCount;
@@ -94,6 +131,18 @@ export function ProTimeline({
   const effectiveTotal = Math.max(totalDuration, 1);
   const trackWidthPx = Math.max(640, Math.ceil(effectiveTotal * pxPerSec) + 96);
   const playheadLeftPx = Math.max(0, Math.min(currentTime, effectiveTotal)) * pxPerSec;
+
+  const beatMarkers = useMemo(() => {
+    if (!audioTrack || !settings.audio.enabled) return [];
+    const trimStart = Math.max(0, Math.min(settings.audio.trimStart, audioTrack.duration - 0.1));
+    const trimEnd =
+      settings.audio.trimEnd > trimStart
+        ? Math.min(settings.audio.trimEnd, audioTrack.duration)
+        : audioTrack.duration;
+    return detectAudioBeatTimestamps(audioTrack, trimStart, trimEnd, 0.55).filter(
+      (t) => t > 0 && t < effectiveTotal
+    );
+  }, [audioTrack, settings.audio.enabled, settings.audio.trimStart, settings.audio.trimEnd, effectiveTotal]);
 
   const tickStep = useMemo(() => {
     if (pxPerSec >= 120) return 1;
@@ -240,6 +289,16 @@ export function ProTimeline({
 
         {photos.length > 0 && (
           <div className="flex items-center gap-1">
+            {photos.length >= 2 && (
+              <button
+                onClick={() => setTransitionModalIndex(selectedIndex > 0 ? selectedIndex : 1)}
+                title="Escolher transição entre fotos"
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 text-[11px] font-medium text-cyan-200 whitespace-nowrap hover:border-cyan-400 hover:bg-cyan-500/20"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Transições</span>
+              </button>
+            )}
             <button
               onClick={onSplitAtPlayhead}
               title="Dividir clipe no cursor (S)"
@@ -352,8 +411,18 @@ export function ProTimeline({
           )}
         </div>
 
-        {/* Scrollable timeline tracks */}
-        <div ref={scrollRef} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-[#0B0D12]">
+        {/* Scrollable timeline tracks (Ctrl+Scroll zooms timeline) */}
+        <div
+          ref={scrollRef}
+          onWheel={(e) => {
+            if (e.ctrlKey || e.metaKey) {
+              e.preventDefault();
+              const delta = e.deltaY < 0 ? 16 : -16;
+              setPxPerSec((z) => Math.max(MIN_PX_PER_SEC, Math.min(MAX_PX_PER_SEC, z + delta)));
+            }
+          }}
+          className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-[#0B0D12]"
+        >
           <div className="relative" style={{ width: trackWidthPx }}>
             {/* Time Ruler (scrubbable) */}
             <div
@@ -509,6 +578,39 @@ export function ProTimeline({
                     );
                   })}
 
+                  {/* Clickable transition markers between every pair of adjacent clips */}
+                  {segments.slice(0, -1).map((seg) => {
+                    const nextIdx = seg.photoIndex + 1;
+                    const nextPhoto = photos[nextIdx];
+                    if (!nextPhoto) return null;
+                    const trId = nextPhoto.adjustments.transitionIn ?? 'auto';
+                    const trDur = nextPhoto.adjustments.transitionDuration ?? settings.transitionTime;
+                    const trLabel =
+                      TRANSITION_TYPE_OPTIONS.find((o) => o.id === trId)?.label ?? 'Transição';
+                    const isCustom = trId !== 'auto';
+                    const transCenterX = ((seg.holdEnd + seg.transEnd) / 2) * pxPerSec;
+                    return (
+                      <button
+                        key={`tr-${nextPhoto.id}`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setTransitionModalIndex(nextIdx);
+                        }}
+                        style={{ left: transCenterX }}
+                        title={`${seg.photoIndex + 1} → ${nextIdx + 1}: ${trLabel} (${trDur.toFixed(1)}s) — clique para trocar`}
+                        aria-label={`Transição entre clipe ${seg.photoIndex + 1} e ${nextIdx + 1}`}
+                        className={`absolute top-1/2 z-30 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border transition-transform hover:scale-110 ${
+                          isCustom
+                            ? 'border-cyan-300 bg-[#0d2733] text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.38)]'
+                            : 'border-[#3a455d] bg-[#141925] text-[#9da7b8] hover:border-cyan-400 hover:text-cyan-200'
+                        }`}
+                      >
+                        <Shuffle className="h-3 w-3" />
+                      </button>
+                    );
+                  })}
+
                   {/* Quick Add button at end of track */}
                   <button
                     onClick={onAddMedia}
@@ -572,6 +674,16 @@ export function ProTimeline({
                     />
                   );
                 })}
+                {/* Visible rhythmic beat markers */}
+                {beatMarkers.map((bt, idx) => (
+                  <span
+                    key={`beat-${idx}`}
+                    aria-hidden="true"
+                    title={`Batida em ${bt.toFixed(1)}s`}
+                    style={{ left: bt * pxPerSec }}
+                    className="pointer-events-none absolute top-0 bottom-0 w-px bg-amber-400/75"
+                  />
+                ))}
               </div>
             )}
 
@@ -585,6 +697,155 @@ export function ProTimeline({
           </div>
         </div>
       </div>
+
+      {/* Transition Picker Modal */}
+      {activeModalTarget !== null && activeFromPhoto && activeToPhoto && (
+        <div
+          onClick={() => setTransitionModalIndex(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="transition-picker-title"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[#282F3E] bg-[#12151D] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#1F2431] px-4 py-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={activeFromPhoto.thumbUrl}
+                  alt=""
+                  className="h-7 w-7 rounded border border-[#2C3446] object-cover"
+                />
+                <Shuffle className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                <img
+                  src={activeToPhoto.thumbUrl}
+                  alt=""
+                  className="h-7 w-7 rounded border border-cyan-400/70 object-cover"
+                />
+                <div className="min-w-0">
+                  <h2 id="transition-picker-title" className="truncate text-xs font-semibold text-white">
+                    Transição: Foto {activeModalTarget} → Foto {activeModalTarget + 1}
+                  </h2>
+                  <p className="font-mono text-[10px] tabular-nums text-[#8B95A7]">
+                    {TRANSITION_TYPE_OPTIONS.find((o) => o.id === activeTr)?.label} · {activeTrDur.toFixed(2)}s
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setTransitionModalIndex(null)}
+                aria-label="Fechar transições"
+                className="rounded-md p-1 text-[#8B95A7] hover:bg-[#1E2433] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4">
+              {groupedTransitions.map((group) => (
+                <div key={group.category} className="space-y-1.5">
+                  <p className="text-[10px] font-semibold tracking-wider text-[#7C8698] uppercase">
+                    {group.category}
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {group.items.map((item) => {
+                      const active = activeTr === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateTransition(activeModalTarget, item.id, activeTrDur)
+                          }
+                          className={`rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                              : 'border-[#232A3A] bg-[#0C0F16] text-[#B8C1D1] hover:border-[#3A4661] hover:text-white'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              <div className="space-y-2 border-t border-[#1F2431] pt-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#C6CEDB]">Duração da transição</span>
+                  <span className="font-mono tabular-nums text-cyan-300">
+                    {activeTrDur.toFixed(2)}s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  className="studio-slider w-full"
+                  min={0.15}
+                  max={1.5}
+                  step={0.05}
+                  value={activeTrDur}
+                  onChange={(e) =>
+                    onUpdateTransition(activeModalTarget, activeTr, parseFloat(e.target.value))
+                  }
+                />
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[0.2, 0.4, 0.6, 1.0].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => onUpdateTransition(activeModalTarget, activeTr, d)}
+                      className={`rounded-md border py-1 font-mono text-[10px] tabular-nums ${
+                        Math.abs(activeTrDur - d) < 0.03
+                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                          : 'border-[#232A3A] bg-[#0B0D12] text-[#8B95A7] hover:text-white'
+                      }`}
+                    >
+                      {d.toFixed(1)}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1F2431] bg-[#0D1016] px-4 py-3">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeFromSeg) {
+                      onPreviewTransition(Math.max(0, activeFromSeg.holdEnd - 0.35));
+                    }
+                    setTransitionModalIndex(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1A202E] px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-[#242C3F]"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Testar corte
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplyTransitionToAll(activeModalTarget);
+                    setTransitionModalIndex(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C3446] bg-[#141822] px-3 py-1.5 text-xs font-medium text-[#D8DEE9] hover:border-cyan-400/60 hover:text-white"
+                >
+                  Aplicar a todas
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransitionModalIndex(null)}
+                className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-[#071016] hover:bg-cyan-400"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

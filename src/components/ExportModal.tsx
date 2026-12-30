@@ -156,10 +156,10 @@ export function ExportModal({
 
             <div>
               <label className="text-xs font-medium text-[#9DA7B8]">Resolução</label>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
                 <button
                   onClick={() => setImgRes('720p')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
                     imgRes === '720p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
                   }`}
                 >
@@ -167,11 +167,19 @@ export function ExportModal({
                 </button>
                 <button
                   onClick={() => setImgRes('1080p')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
                     imgRes === '1080p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
                   }`}
                 >
-                  1080p Full HD
+                  1080p HD
+                </button>
+                <button
+                  onClick={() => setImgRes('4k')}
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
+                    imgRes === '4k' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  4K
                 </button>
               </div>
             </div>
@@ -256,22 +264,30 @@ export function ExportModal({
 
             <div>
               <label className="text-xs font-medium text-[#9DA7B8]">Resolução</label>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
                 <button
                   onClick={() => handleResolution('720p')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
                     config.resolution === '720p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
                   }`}
                 >
-                  720p (Rápido)
+                  720p
                 </button>
                 <button
                   onClick={() => handleResolution('1080p')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
                     config.resolution === '1080p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
                   }`}
                 >
-                  1080p Full HD
+                  1080p HD
+                </button>
+                <button
+                  onClick={() => handleResolution('4k')}
+                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
+                    config.resolution === '4k' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  4K Ultra
                 </button>
               </div>
             </div>

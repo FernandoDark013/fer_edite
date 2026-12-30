@@ -174,7 +174,7 @@ export function downloadEditedImage(
   timeSec: number,
   options: {
     format: ImageExportFormat;
-    resolution: '720p' | '1080p';
+    resolution: '720p' | '1080p' | '4k';
     quality: number; // 0.1..1
   }
 ): void {
@@ -233,10 +233,12 @@ export async function exportVideo(
   const bitrate = computeBitrate(width, height, config.quality, fps);
   const baseName = `${sanitizeFileName(settings.projectName || settings.brandTitle)}-${settings.visualStyle}-${settings.aspectRatio.replace(':', 'x')}`;
   const clipAudioEntries = buildClipAudioEntries(photos, settings);
+  const hasSfx = (settings.audio.transitionSfx ?? 'none') !== 'none' && photos.length >= 2;
   const hasAudio =
     config.includeAudio &&
     ((Boolean(assets.audioTrack) && settings.audio.enabled && !settings.audio.muted) ||
-      clipAudioEntries.length > 0);
+      clipAudioEntries.length > 0 ||
+      hasSfx);
 
   if (config.format === 'mp4' && isMp4ExportSupported()) {
     await exportMp4WithMediabunny({
@@ -333,11 +335,15 @@ async function exportMp4WithMediabunny(args: InternalExportArgs): Promise<void> 
     try {
       const aacOk = await canEncodeAudio('aac');
       if (aacOk) {
+        const transTimes = buildTimelineSegments(photos, settings)
+          .segments.slice(0, -1)
+          .map((s) => s.holdEnd);
         mixedAudio = await renderMixedProjectAudio(
           assets.audioTrack ?? null,
           settings.audio,
           clipAudioEntries,
-          duration
+          duration,
+          transTimes
         );
         if (mixedAudio) {
           audioSource = new AudioBufferSource({ codec: 'aac', bitrate: 128_000 });
@@ -448,11 +454,15 @@ async function exportWebmWithMediaRecorder(args: InternalExportArgs): Promise<vo
   const clipAudioEntries = hasAudio ? buildClipAudioEntries(photos, settings) : [];
   if (hasAudio) {
     try {
+      const transTimes = buildTimelineSegments(photos, settings)
+        .segments.slice(0, -1)
+        .map((s) => s.holdEnd);
       const mixed = await renderMixedProjectAudio(
         assets.audioTrack ?? null,
         settings.audio,
         clipAudioEntries,
-        duration
+        duration,
+        transTimes
       );
       if (mixed) {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;

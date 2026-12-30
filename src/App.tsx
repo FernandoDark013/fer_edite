@@ -34,7 +34,7 @@ import {
   type ResolutionPreset,
 } from './types/editor';
 
-const STORAGE_KEY = 'ursinho-arts-settings-v4';
+const STORAGE_KEY = 'ursinho-arts-settings-v5';
 
 interface HistorySnapshot {
   settings: ProjectSettings;
@@ -43,7 +43,7 @@ interface HistorySnapshot {
 
 function loadSavedSettings(): ProjectSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem('ursinho-arts-settings-v3');
+    const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ProjectSettings>;
     return {
@@ -258,9 +258,22 @@ export default function App() {
   const handleUpdatePhotoDuration = useCallback(
     (index: number, durationOverride: number | undefined) => {
       pushHistory(settings, photos);
-      setPhotos((prev) =>
-        prev.map((item, i) => (i === index ? { ...item, durationOverride } : item))
-      );
+      setPhotos((prev) => {
+        const firstPhotoIndex = prev.findIndex((item) => item.mediaType !== 'video');
+        const target = prev[index];
+        const syncAllPhotos =
+          target &&
+          target.mediaType !== 'video' &&
+          firstPhotoIndex !== -1 &&
+          index === firstPhotoIndex;
+
+        return prev.map((item, i) => {
+          if (syncAllPhotos && item.mediaType !== 'video') {
+            return { ...item, durationOverride };
+          }
+          return i === index ? { ...item, durationOverride } : item;
+        });
+      });
     },
     [pushHistory, settings, photos]
   );
@@ -408,6 +421,10 @@ export default function App() {
             hueRotate: adj.hueRotate ?? 0,
             blur: adj.blur ?? 0,
             opacity: adj.opacity ?? 100,
+            gradeShadowsTint: adj.gradeShadowsTint ?? 0,
+            gradeMidtonesWarmth: adj.gradeMidtonesWarmth ?? 0,
+            gradeHighlightsTint: adj.gradeHighlightsTint ?? 0,
+            motionPreset: adj.motionPreset ?? 'auto',
           },
         }))
       );

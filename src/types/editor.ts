@@ -1,4 +1,5 @@
 export type VisualStyle =
+  | 'original'
   | 'carousel'
   | 'mosaic'
   | 'polaroid'
@@ -16,7 +17,11 @@ export type VisualStyle =
 
 export type AspectRatio = '9:16' | '1:1' | '16:9';
 
-export type ResolutionPreset = '720p' | '1080p';
+export type ResolutionPreset = '720p' | '1080p' | '4k';
+
+export type MotionPreset = 'auto' | 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right';
+
+export type TransitionSfxType = 'none' | 'whoosh' | 'pop' | 'flash' | 'glitch';
 
 export type DurationMode = 'short' | 'medium' | 'long';
 
@@ -80,6 +85,14 @@ export type CaptionPosition = 'top' | 'center' | 'bottom';
 export type CaptionAnimation = 'none' | 'fade' | 'slide' | 'typewriter';
 
 export type EffectId =
+  | 'bees'
+  | 'butterflies'
+  | 'fireflies'
+  | 'petals'
+  | 'bubbles'
+  | 'stars'
+  | 'leaves'
+  | 'musicnotes'
   | 'particles'
   | 'ghosts'
   | 'snow'
@@ -160,6 +173,12 @@ export interface PhotoAdjustments {
   panY: number; // -100..100 (default 0)
   fadeIn: number; // 0..2 sec (default 0)
   fadeOut: number; // 0..2 sec (default 0)
+  /** Animated keyframe motion preset per clip */
+  motionPreset?: MotionPreset;
+  /** 3-way cinematic color grading balance (-50 cool/teal .. +50 warm/amber) */
+  gradeShadowsTint?: number;
+  gradeMidtonesWarmth?: number;
+  gradeHighlightsTint?: number;
 }
 
 export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
@@ -189,7 +208,36 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   panY: 0,
   fadeIn: 0,
   fadeOut: 0,
+  motionPreset: 'auto',
+  gradeShadowsTint: 0,
+  gradeMidtonesWarmth: 0,
+  gradeHighlightsTint: 0,
 };
+
+export interface UserLookPreset {
+  id: string;
+  name: string;
+  visualStyle: VisualStyle;
+  styleOptions: StyleVisualOptions;
+  filter: PhotoFilterId;
+  filterIntensity: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  vibrance: number;
+  exposure: number;
+  shadows: number;
+  highlights: number;
+  sharpen: number;
+  temperature: number;
+  gradeShadowsTint: number;
+  gradeMidtonesWarmth: number;
+  gradeHighlightsTint: number;
+  proEffects: ProEffectsSettings;
+  transitionIn: TransitionType;
+  transitionDuration?: number;
+  effects: EffectId[];
+}
 
 export interface PhotoItem {
   id: string;
@@ -280,6 +328,8 @@ export interface AudioSettings {
   fadeOut: number; // seconds
   loop: boolean;
   visualizer: AudioVisualizerStyle;
+  autoDucking?: boolean;
+  transitionSfx?: TransitionSfxType;
 }
 
 export interface LoadedAudioTrack {

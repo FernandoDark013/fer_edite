@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   Copy,
   Film,
   FlipHorizontal,
@@ -23,13 +24,16 @@ import type {
   EffectId,
   KenBurnsIntensity,
   LoadedAudioTrack,
+  MotionPreset,
   PhotoAdjustments,
   PhotoItem,
   ProEffectsSettings,
   ProjectSettings,
   StyleVisualOptions,
   TextOverlayItem,
+  TransitionSfxType,
   TransitionType,
+  UserLookPreset,
   VisualStyle,
   WatermarkCorner,
 } from '../types/editor';
@@ -39,6 +43,7 @@ import {
   CROP_ASPECT_OPTIONS,
   DURATION_PRESETS,
   EFFECT_OPTIONS,
+  MOTION_PRESET_OPTIONS,
   PALETTES,
   PHOTO_FILTERS,
   QUICK_EMOJIS,
@@ -46,11 +51,33 @@ import {
   STYLE_OPTIONS,
   type StyleCategory,
   TRANSITION_OPTIONS,
+  TRANSITION_SFX_OPTIONS,
   TRANSITION_TYPE_OPTIONS,
   VIDEO_SPEED_OPTIONS,
 } from '../lib/palettes';
 import { getBaseHoldTime, getPhotoHoldTime } from '../lib/timeline';
 import { StylePreviewThumb } from './StylePreviewThumb';
+
+const LOOK_PRESETS_KEY = 'ursinho-arts-look-presets-v1';
+
+function loadSavedLookPresets(): UserLookPreset[] {
+  try {
+    const raw = localStorage.getItem(LOOK_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UserLookPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistLookPresets(presets: UserLookPreset[]) {
+  try {
+    localStorage.setItem(LOOK_PRESETS_KEY, JSON.stringify(presets));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export type SidebarTab = 'estilo' | 'foto' | 'texto' | 'efeitos' | 'audio';
 
@@ -109,6 +136,76 @@ export function SidebarPanels({
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [styleCategory, setStyleCategory] = useState<StyleCategory>('todos');
+  const [savedPresets, setSavedPresets] = useState<UserLookPreset[]>(loadSavedLookPresets);
+  const [presetName, setPresetName] = useState('');
+
+  const saveCurrentLookPreset = () => {
+    const label = presetName.trim() || `Look ${savedPresets.length + 1}`;
+    const srcAdj = selectedPhoto?.adjustments ?? DEFAULT_PHOTO_ADJUSTMENTS;
+    const nextPreset: UserLookPreset = {
+      id: `look-${Date.now().toString(36)}`,
+      name: label,
+      visualStyle: settings.visualStyle,
+      styleOptions: { ...settings.styleOptions },
+      filter: srcAdj.filter,
+      filterIntensity: srcAdj.filterIntensity ?? 100,
+      brightness: srcAdj.brightness,
+      contrast: srcAdj.contrast,
+      saturation: srcAdj.saturation,
+      vibrance: srcAdj.vibrance ?? 0,
+      exposure: srcAdj.exposure ?? 0,
+      shadows: srcAdj.shadows ?? 0,
+      highlights: srcAdj.highlights ?? 0,
+      sharpen: srcAdj.sharpen ?? 0,
+      temperature: srcAdj.temperature ?? 0,
+      gradeShadowsTint: srcAdj.gradeShadowsTint ?? 0,
+      gradeMidtonesWarmth: srcAdj.gradeMidtonesWarmth ?? 0,
+      gradeHighlightsTint: srcAdj.gradeHighlightsTint ?? 0,
+      proEffects: { ...(settings.proEffects ?? DEFAULT_PRO_EFFECTS) },
+      transitionIn: srcAdj.transitionIn,
+      transitionDuration: srcAdj.transitionDuration,
+      effects: [...settings.effects],
+    };
+    const next = [nextPreset, ...savedPresets].slice(0, 20);
+    setSavedPresets(next);
+    persistLookPresets(next);
+    setPresetName('');
+  };
+
+  const applyLookPreset = (preset: UserLookPreset) => {
+    onSettingsChange({
+      visualStyle: preset.visualStyle,
+      styleOptions: { ...preset.styleOptions },
+      proEffects: { ...DEFAULT_PRO_EFFECTS, ...preset.proEffects },
+      effects: [...preset.effects],
+    });
+    if (selectedPhoto) {
+      onUpdatePhotoAdjustments(selectedIndex, {
+        filter: preset.filter,
+        filterIntensity: preset.filterIntensity,
+        brightness: preset.brightness,
+        contrast: preset.contrast,
+        saturation: preset.saturation,
+        vibrance: preset.vibrance,
+        exposure: preset.exposure,
+        shadows: preset.shadows,
+        highlights: preset.highlights,
+        sharpen: preset.sharpen,
+        temperature: preset.temperature,
+        gradeShadowsTint: preset.gradeShadowsTint,
+        gradeMidtonesWarmth: preset.gradeMidtonesWarmth,
+        gradeHighlightsTint: preset.gradeHighlightsTint,
+        transitionIn: preset.transitionIn,
+        transitionDuration: preset.transitionDuration,
+      });
+    }
+  };
+
+  const deleteLookPreset = (id: string) => {
+    const next = savedPresets.filter((p) => p.id !== id);
+    setSavedPresets(next);
+    persistLookPresets(next);
+  };
 
   const updateStyleOpt = (patch: Partial<StyleVisualOptions>) => {
     onSettingsChange({ styleOptions: { ...settings.styleOptions, ...patch } });
@@ -169,7 +266,7 @@ export function SidebarPanels({
     return (
       <div className="divide-y divide-[#1C212D]">
         <section className="space-y-3 p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold text-[#9DA7B8]">
               Estilo visual ({filteredStyles.length})
             </h2>
@@ -177,6 +274,32 @@ export function SidebarPanels({
               {STYLE_OPTIONS.find((s) => s.id === settings.visualStyle)?.name}
             </span>
           </div>
+
+          <button
+            onClick={() =>
+              onSettingsChange({
+                visualStyle: 'original',
+                kenBurns: 'off',
+                showParticles: false,
+                showGhosts: false,
+                effects: [],
+                proEffects: { ...DEFAULT_PRO_EFFECTS },
+                showBrandTitle: false,
+                showProjectBadge: false,
+                showOutro: false,
+                styleOptions: {
+                  frameGlow: 0,
+                  cornerRadius: 0,
+                  borderWidth: 0,
+                  vignette: 0,
+                },
+              })
+            }
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#283142] bg-[#131823] px-3 py-1.5 text-[11px] font-medium text-[#C6CEDB] transition-colors hover:border-cyan-400/60 hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Só mídia (limpar efeitos e molduras)
+          </button>
 
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
             {STYLE_CATEGORIES.map((cat) => (
@@ -214,6 +337,65 @@ export function SidebarPanels({
               );
             })}
           </div>
+        </section>
+
+        <section className="space-y-2.5 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Meus presets salvos</h2>
+            <span className="font-mono text-[10px] tabular-nums text-[#6F798D]">
+              {savedPresets.length}
+            </span>
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              maxLength={28}
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveCurrentLookPreset();
+              }}
+              placeholder="Nome do look..."
+              className="min-w-0 flex-1 rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+            <button
+              onClick={saveCurrentLookPreset}
+              title="Salvar estilo, cor, efeitos e transição atuais"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-cyan-500/90 px-2.5 py-1.5 text-[11px] font-semibold text-[#071016] transition-colors hover:bg-cyan-400"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              Salvar
+            </button>
+          </div>
+          {savedPresets.length === 0 ? (
+            <p className="text-[11px] leading-relaxed text-[#6F798D]">
+              Salve sua combinação de estilo, filtros, cor e efeitos para reutilizar em 1 clique.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {savedPresets.map((preset) => (
+                <div
+                  key={preset.id}
+                  className="flex items-center gap-1.5 rounded-md border border-[#222836] bg-[#131722] px-2 py-1.5"
+                >
+                  <button
+                    onClick={() => applyLookPreset(preset)}
+                    className="min-w-0 flex-1 text-left text-xs font-medium text-[#D8DEE9] transition-colors hover:text-cyan-300"
+                  >
+                    <span className="block truncate">{preset.name}</span>
+                  </button>
+                  <button
+                    onClick={() => deleteLookPreset(preset.id)}
+                    title="Remover preset"
+                    aria-label={`Remover preset ${preset.name}`}
+                    className="shrink-0 rounded p-1 text-[#6F798D] hover:bg-[#1E2433] hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="space-y-3 p-4">
@@ -817,17 +999,37 @@ export function SidebarPanels({
         <section className="space-y-2.5 p-4">
           <h2 className="text-xs font-semibold text-[#9DA7B8]">Filtros prontos</h2>
           <div className="grid grid-cols-3 gap-1.5">
-            {PHOTO_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                onClick={() => onUpdatePhotoAdjustments(selectedIndex, { filter: f.id })}
-                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
-                  adj.filter === f.id ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/60' : 'bg-[#141822] text-[#8B95A7] hover:text-white'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
+            {PHOTO_FILTERS.map((f) => {
+              const active = adj.filter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  onClick={() => onUpdatePhotoAdjustments(selectedIndex, { filter: f.id })}
+                  className={`group flex flex-col overflow-hidden rounded-md border text-center transition-colors ${
+                    active
+                      ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200'
+                      : 'border-[#222836] bg-[#141822] text-[#8B95A7] hover:border-[#3A4560] hover:text-white'
+                  }`}
+                >
+                  <div className="relative h-10 w-full overflow-hidden bg-[#0B0D12]">
+                    {selectedPhoto?.thumbUrl ? (
+                      <img
+                        src={selectedPhoto.thumbUrl}
+                        alt={f.label}
+                        style={{ filter: f.css || undefined }}
+                        className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div
+                        style={{ filter: f.css || undefined }}
+                        className="h-full w-full bg-gradient-to-br from-amber-400 via-rose-500 to-cyan-500"
+                      />
+                    )}
+                  </div>
+                  <span className="truncate px-1 py-1 text-[10px] font-medium">{f.label}</span>
+                </button>
+              );
+            })}
           </div>
           {adj.filter !== 'none' && (
             <div className="space-y-1 pt-1">
@@ -874,6 +1076,9 @@ export function SidebarPanels({
                   hueRotate: 0,
                   blur: 0,
                   opacity: 100,
+                  gradeShadowsTint: 0,
+                  gradeMidtonesWarmth: 0,
+                  gradeHighlightsTint: 0,
                 })
               }
               className="text-[11px] text-cyan-400 hover:text-cyan-300"
@@ -925,6 +1130,57 @@ export function SidebarPanels({
               </div>
             );
           })}
+
+          <div className="space-y-2.5 border-t border-[#1C212D] pt-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-[#9DA7B8]">
+                Color Grading (frio ↔ quente)
+              </span>
+              <button
+                onClick={() =>
+                  onUpdatePhotoAdjustments(selectedIndex, {
+                    gradeShadowsTint: 0,
+                    gradeMidtonesWarmth: 0,
+                    gradeHighlightsTint: 0,
+                  })
+                }
+                className="text-[10px] text-cyan-400 hover:text-cyan-300"
+              >
+                Zerar
+              </button>
+            </div>
+            {(
+              [
+                ['gradeShadowsTint', 'Sombras'],
+                ['gradeMidtonesWarmth', 'Médios'],
+                ['gradeHighlightsTint', 'Realces'],
+              ] as const
+            ).map(([key, label]) => {
+              const val = adj[key] ?? 0;
+              return (
+                <div key={key} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#C6CEDB]">{label}</span>
+                    <span className="font-mono tabular-nums text-[#8B95A7]">
+                      {val > 0 ? `+${val}` : val}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    className="studio-slider w-full"
+                    min={-50}
+                    max={50}
+                    value={val}
+                    onChange={(e) =>
+                      onUpdatePhotoAdjustments(selectedIndex, {
+                        [key]: parseInt(e.target.value, 10),
+                      })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
 
           {photoCount > 1 && (
             <button
@@ -1091,6 +1347,34 @@ export function SidebarPanels({
               <FlipHorizontal className="h-3.5 w-3.5" />
               Espelhar
             </button>
+          </div>
+
+          <div className="space-y-2 border-t border-[#1C212D] pt-3">
+            <h3 className="text-[11px] font-semibold text-[#9DA7B8]">
+              Movimento do clipe (Keyframes)
+            </h3>
+            <div className="grid grid-cols-2 gap-1.5">
+              {MOTION_PRESET_OPTIONS.map((mp) => {
+                const active = (adj.motionPreset ?? 'auto') === mp.id;
+                return (
+                  <button
+                    key={mp.id}
+                    onClick={() =>
+                      onUpdatePhotoAdjustments(selectedIndex, {
+                        motionPreset: mp.id as MotionPreset,
+                      })
+                    }
+                    className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-200'
+                        : 'border-[#252B3A] bg-[#141822] text-[#8B95A7] hover:text-white'
+                    }`}
+                  >
+                    {mp.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
       </div>
@@ -1703,6 +1987,39 @@ export function SidebarPanels({
               className="h-4 w-4 accent-cyan-400"
             />
           </label>
+
+          <label className="flex items-center justify-between gap-2 text-xs text-[#C6CEDB]">
+            <span>Ducking automático (abaixar em vídeos)</span>
+            <input
+              type="checkbox"
+              checked={Boolean(aud.autoDucking)}
+              onChange={(e) =>
+                onSettingsChange({ audio: { ...aud, autoDucking: e.target.checked } })
+              }
+              className="h-4 w-4 shrink-0 accent-cyan-400"
+            />
+          </label>
+
+          <div>
+            <label className="mb-1 block text-[11px] text-[#8B95A7]">
+              Som nas transições (SFX)
+            </label>
+            <select
+              value={aud.transitionSfx ?? 'none'}
+              onChange={(e) =>
+                onSettingsChange({
+                  audio: { ...aud, transitionSfx: e.target.value as TransitionSfxType },
+                })
+              }
+              className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            >
+              {TRANSITION_SFX_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div>
             <label className="mb-1.5 block text-[11px] text-[#8B95A7]">Visualizador de áudio</label>

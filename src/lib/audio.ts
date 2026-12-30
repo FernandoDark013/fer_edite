@@ -1,4 +1,4 @@
-import type { AudioSettings, LoadedAudioTrack } from '../types/editor';
+import type { AudioSettings, LoadedAudioTrack, TransitionSfxType } from '../types/editor';
 
 const WAVEFORM_BINS = 180;
 
@@ -147,21 +147,99 @@ export interface ClipAudioMixEntry {
   fadeOut?: number; // seconds
 }
 
+function scheduleTransitionSfx(
+  offline: OfflineAudioContext,
+  sfxType: TransitionSfxType,
+  atSec: number,
+  sampleRate: number
+): void {
+  if (sfxType === 'none' || atSec < 0 || atSec >= offline.length / sampleRate) return;
+  const master = offline.createGain();
+  master.gain.value = 0.24;
+  master.connect(offline.destination);
+
+  if (sfxType === 'pop') {
+    const osc = offline.createOscillator();
+    const g = offline.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, atSec);
+    osc.frequency.exponentialRampToValueAtTime(140, atSec + 0.11);
+    g.gain.setValueAtTime(0.001, atSec);
+    g.gain.linearRampToValueAtTime(0.75, atSec + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, atSec + 0.13);
+    osc.connect(g);
+    g.connect(master);
+    osc.start(atSec);
+    osc.stop(atSec + 0.15);
+    return;
+  }
+
+  // Noise buffer shared for whoosh / flash / glitch
+  const dur = sfxType === 'whoosh' ? 0.36 : sfxType === 'flash' ? 0.22 : 0.18;
+  const frameCount = Math.max(1, Math.floor(sampleRate * dur));
+  const noiseBuf = offline.createBuffer(1, frameCount, sampleRate);
+  const data = noiseBuf.getChannelData(0);
+  for (let i = 0; i < frameCount; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  const src = offline.createBufferSource();
+  src.buffer = noiseBuf;
+
+  const filter = offline.createBiquadFilter();
+  const g = offline.createGain();
+
+  if (sfxType === 'whoosh') {
+    filter.type = 'bandpass';
+    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(220, atSec);
+    filter.frequency.exponentialRampToValueAtTime(1850, atSec + dur * 0.52);
+    filter.frequency.exponentialRampToValueAtTime(260, atSec + dur);
+    g.gain.setValueAtTime(0.001, atSec);
+    g.gain.linearRampToValueAtTime(0.75, atSec + dur * 0.45);
+    g.gain.exponentialRampToValueAtTime(0.001, atSec + dur);
+  } else if (sfxType === 'flash') {
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(1800, atSec);
+    g.gain.setValueAtTime(0.001, atSec);
+    g.gain.linearRampToValueAtTime(0.65, atSec + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, atSec + dur);
+  } else {
+    // glitch
+    filter.type = 'bandpass';
+    filter.Q.value = 6.0;
+    filter.frequency.setValueAtTime(900, atSec);
+    filter.frequency.setValueAtTime(2400, atSec + 0.05);
+    filter.frequency.setValueAtTime(480, atSec + 0.11);
+    g.gain.setValueAtTime(0.5, atSec);
+    g.gain.setValueAtTime(0.08, atSec + 0.06);
+    g.gain.setValueAtTime(0.55, atSec + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.001, atSec + dur);
+  }
+
+  src.connect(filter);
+  filter.connect(g);
+  g.connect(master);
+  src.start(atSec);
+}
+
 /**
- * Renders a combined AudioBuffer containing both the optional background music track
- * and any unmuted original video-clip audio tracks aligned to the timeline.
+ * Renders a combined AudioBuffer containing background music (with optional auto-ducking),
+ * unmuted original video-clip audio tracks, and optional synthesized transition SFX.
  */
 export async function renderMixedProjectAudio(
   musicTrack: LoadedAudioTrack | null,
   musicSettings: AudioSettings,
   clipEntries: ClipAudioMixEntry[],
-  targetDuration: number
+  targetDuration: number,
+  transitionTimes: number[] = []
 ): Promise<AudioBuffer | null> {
+  const sfxType: TransitionSfxType = musicSettings.transitionSfx ?? 'none';
   const hasMusic = Boolean(musicTrack) && musicSettings.enabled && !musicSettings.muted && musicSettings.volume > 0;
   const validClips = clipEntries.filter((c) => c.volume > 0.001 && c.duration > 0.05);
-  if (!hasMusic && validClips.length === 0) return null;
+  const hasSfx = sfxType !== 'none' && transitionTimes.length > 0;
+  if (!hasMusic && validClips.length === 0 && !hasSfx) return null;
 
-  const sampleRate = musicTrack?.buffer.sampleRate ?? validClips[0].buffer.sampleRate ?? 48000;
+  const sampleRate = musicTrack?.buffer.sampleRate ?? validClips[0]?.buffer.sampleRate ?? 48000;
   const channels = 2;
   const totalFrames = Math.max(1, Math.ceil(targetDuration * sampleRate));
   const offline = new OfflineAudioContext(channels, totalFrames, sampleRate);
@@ -184,6 +262,21 @@ export async function renderMixedProjectAudio(
       gainNode.gain.linearRampToValueAtTime(vol, fadeIn);
     } else {
       gainNode.gain.setValueAtTime(vol, 0);
+    }
+
+    // Automatic ducking under original video audio clips
+    if (musicSettings.autoDucking && validClips.length > 0) {
+      const duckVol = Math.max(0.06, vol * 0.28);
+      for (const clip of validClips) {
+        const dStart = Math.max(fadeIn, clip.startAt);
+        const dEnd = Math.min(targetDuration - fadeOut, clip.startAt + clip.duration);
+        if (dEnd > dStart + 0.15) {
+          gainNode.gain.setValueAtTime(vol, Math.max(0, dStart - 0.18));
+          gainNode.gain.linearRampToValueAtTime(duckVol, dStart);
+          gainNode.gain.setValueAtTime(duckVol, Math.max(dStart, dEnd - 0.15));
+          gainNode.gain.linearRampToValueAtTime(vol, Math.min(targetDuration, dEnd + 0.2));
+        }
+      }
     }
 
     if (fadeOut > 0.02 && targetDuration > fadeOut) {
@@ -227,6 +320,12 @@ export async function renderMixedProjectAudio(
     const srcDur = Math.max(0.05, Math.min(playDur * src.playbackRate.value, clip.buffer.duration - srcOffset));
     if (srcDur > 0.05) {
       src.start(startT, srcOffset, srcDur);
+    }
+  }
+
+  if (hasSfx) {
+    for (const ts of transitionTimes) {
+      scheduleTransitionSfx(offline, sfxType, ts, sampleRate);
     }
   }
 
