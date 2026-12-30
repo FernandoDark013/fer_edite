@@ -1,0 +1,6 @@
+{
+  "name": "UrsinhO_ArTs — Editor de Vídeo",
+  "description": "Editor de vídeo em navegador para criar slideshows animados com 5 estilos visuais, legendas, múltiplos formatos e exportação MP4/WebM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

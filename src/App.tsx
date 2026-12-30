@@ -1,0 +1,614 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download } from 'lucide-react';
+import { AnalysisView } from './components/AnalysisView';
+import { EditorWorkspace } from './components/EditorWorkspace';
+import { ExportModal } from './components/ExportModal';
+import { decodeAudioFile } from './lib/audio';
+import {
+  downloadSnapshotPng,
+  exportVideo,
+  isMp4ExportSupported,
+} from './lib/exporter';
+import {
+  createDemoPhotos,
+  duplicatePhotoItem,
+  exportProjectJson,
+  fileToDataUrl,
+  importProjectJson,
+  loadImageElement,
+  processImageFile,
+  revokePhotoUrls,
+} from './lib/media';
+import { DEFAULT_SETTINGS } from './lib/palettes';
+import { getTotalDuration } from './lib/timeline';
+import type {
+  ExportConfig,
+  ExportProgress,
+  LoadedAudioTrack,
+  PhotoAdjustments,
+  PhotoItem,
+  ProjectSettings,
+} from './types/editor';
+
+const STORAGE_KEY = 'ursinho-arts-settings-v3';
+
+type ActiveTab = 'editor' | 'analise';
+
+interface HistorySnapshot {
+  settings: ProjectSettings;
+  photos: PhotoItem[];
+}
+
+function loadSavedSettings(): ProjectSettings {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<ProjectSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      captionStyle: { ...DEFAULT_SETTINGS.captionStyle, ...(parsed.captionStyle ?? {}) },
+      intro: { ...DEFAULT_SETTINGS.intro, ...(parsed.intro ?? {}) },
+      background: { ...DEFAULT_SETTINGS.background, ...(parsed.background ?? {}) },
+      watermark: { ...DEFAULT_SETTINGS.watermark, ...(parsed.watermark ?? {}) },
+      audio: { ...DEFAULT_SETTINGS.audio, ...(parsed.audio ?? {}) },
+      overlays: Array.isArray(parsed.overlays) ? parsed.overlays : [],
+      effects: Array.isArray(parsed.effects) ? parsed.effects : DEFAULT_SETTINGS.effects,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('editor');
+  const [settings, setSettings] = useState<ProjectSettings>(loadSavedSettings);
+  const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [isImporting, setIsImporting] = useState(false);
+
+  const [audioTrack, setAudioTrack] = useState<LoadedAudioTrack | null>(null);
+  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  const [watermarkImage, setWatermarkImage] = useState<HTMLImageElement | null>(null);
+
+  const [past, setPast] = useState<HistorySnapshot[]>([]);
+  const [future, setFuture] = useState<HistorySnapshot[]>([]);
+
+  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' | 'ok' } | null>(
+    null
+  );
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportConfig, setExportConfig] = useState<ExportConfig>({
+    format: isMp4ExportSupported() ? 'mp4' : 'webm',
+    resolution: '720p',
+    fps: 24,
+    quality: 'standard',
+    includeAudio: true,
+  });
+  const [exportProgress, setExportProgress] = useState<ExportProgress>({
+    status: 'idle',
+    currentFrame: 0,
+    totalFrames: 0,
+    percent: 0,
+    message: '',
+  });
+
+  const abortRef = useRef<AbortController | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const photosRef = useRef<PhotoItem[]>([]);
+  photosRef.current = photos;
+  const lastHistoryPushRef = useRef(0);
+
+  const showToast = useCallback((message: string, tone: 'info' | 'error' | 'ok' = 'info') => {
+    setToast({ message, tone });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const pushHistory = useCallback(
+    (snapSettings: ProjectSettings, snapPhotos: PhotoItem[]) => {
+      const now = Date.now();
+      if (now - lastHistoryPushRef.current < 350) return;
+      lastHistoryPushRef.current = now;
+      setPast((prev) => [...prev.slice(-19), { settings: snapSettings, photos: snapPhotos }]);
+      setFuture([]);
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setPast((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setFuture((f) => [{ settings, photos }, ...f.slice(0, 19)]);
+      setSettings(last.settings);
+      setPhotos(last.photos);
+      setSelectedIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, last.photos.length - 1))));
+      showToast('Ação desfeita.', 'info');
+      return prev.slice(0, -1);
+    });
+  }, [settings, photos, showToast]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[0];
+      setPast((p) => [...p.slice(-19), { settings, photos }]);
+      setSettings(next.settings);
+      setPhotos(next.photos);
+      setSelectedIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, next.photos.length - 1))));
+      showToast('Ação refeita.', 'info');
+      return prev.slice(1);
+    });
+  }, [settings, photos, showToast]);
+
+  // Persist user preferences (excluding large base64 dataUrls so quota never overflows)
+  useEffect(() => {
+    try {
+      const slim: ProjectSettings = {
+        ...settings,
+        background: { ...settings.background, imageUrl: undefined },
+        watermark: { ...settings.watermark, imageUrl: undefined },
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [settings]);
+
+  // Keep decoded background/watermark HTMLImageElements in sync
+  useEffect(() => {
+    if (!settings.background.imageUrl) {
+      setBgImage(null);
+      return;
+    }
+    loadImageElement(settings.background.imageUrl, 'fundo')
+      .then(setBgImage)
+      .catch(() => setBgImage(null));
+  }, [settings.background.imageUrl]);
+
+  useEffect(() => {
+    if (!settings.watermark.imageUrl) {
+      setWatermarkImage(null);
+      return;
+    }
+    loadImageElement(settings.watermark.imageUrl, 'logo')
+      .then(setWatermarkImage)
+      .catch(() => setWatermarkImage(null));
+  }, [settings.watermark.imageUrl]);
+
+  useEffect(() => {
+    return () => {
+      photosRef.current.forEach(revokePhotoUrls);
+    };
+  }, []);
+
+  const renderAssets = useMemo(
+    () => ({ bgImage, watermarkImage, audioTrack }),
+    [bgImage, watermarkImage, audioTrack]
+  );
+
+  const handleSettingsChange = useCallback(
+    (patch: Partial<ProjectSettings>) => {
+      pushHistory(settings, photos);
+      setSettings((prev) => ({ ...prev, ...patch }));
+    },
+    [pushHistory, settings, photos]
+  );
+
+  const handleImportFiles = useCallback(
+    async (files: File[], replace = false) => {
+      setIsImporting(true);
+      const loaded: PhotoItem[] = [];
+      let failed = 0;
+      for (const file of files) {
+        try {
+          loaded.push(await processImageFile(file));
+        } catch (err) {
+          failed++;
+          console.warn('Falha ao importar:', file.name, err);
+        }
+      }
+      setIsImporting(false);
+      if (loaded.length === 0) {
+        showToast('Nenhuma imagem válida foi carregada.', 'error');
+        return;
+      }
+      pushHistory(settings, photos);
+      setPhotos((prev) => (replace ? loaded : [...prev, ...loaded]));
+      if (replace) setSelectedIndex(0);
+      showToast(
+        failed > 0
+          ? `${loaded.length} foto(s) adicionada(s) · ${failed} falhou.`
+          : `${loaded.length} foto(s) adicionada(s).`,
+        failed > 0 ? 'info' : 'ok'
+      );
+    },
+    [pushHistory, settings, photos, showToast]
+  );
+
+  const handleLoadDemo = useCallback(async () => {
+    setIsImporting(true);
+    try {
+      const demo = await createDemoPhotos();
+      pushHistory(settings, photos);
+      setPhotos(demo);
+      setSelectedIndex(0);
+      showToast('4 artes de exemplo carregadas.', 'ok');
+    } catch {
+      showToast('Falha ao gerar galeria de exemplo.', 'error');
+    } finally {
+      setIsImporting(false);
+    }
+  }, [pushHistory, settings, photos, showToast]);
+
+  const handleUpdatePhotoCaption = useCallback(
+    (index: number, caption: string) => {
+      setPhotos((prev) =>
+        prev.map((item, i) => (i === index ? { ...item, caption: caption.slice(0, 120) } : item))
+      );
+    },
+    []
+  );
+
+  const handleUpdatePhotoDuration = useCallback(
+    (index: number, durationOverride: number | undefined) => {
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item, i) => (i === index ? { ...item, durationOverride } : item))
+      );
+    },
+    [pushHistory, settings, photos]
+  );
+
+  const handleUpdatePhotoAdjustments = useCallback(
+    (index: number, patch: Partial<PhotoAdjustments>) => {
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item, i) =>
+          i === index ? { ...item, adjustments: { ...item.adjustments, ...patch } } : item
+        )
+      );
+    },
+    [pushHistory, settings, photos]
+  );
+
+  const handleDuplicatePhoto = useCallback(
+    async (index: number) => {
+      const source = photos[index];
+      if (!source) return;
+      try {
+        const copy = await duplicatePhotoItem(source);
+        pushHistory(settings, photos);
+        setPhotos((prev) => {
+          const next = [...prev];
+          next.splice(index + 1, 0, copy);
+          return next;
+        });
+        setSelectedIndex(index + 1);
+        showToast('Foto duplicada.', 'ok');
+      } catch {
+        showToast('Falha ao duplicar foto.', 'error');
+      }
+    },
+    [photos, settings, pushHistory, showToast]
+  );
+
+  const handleRemovePhoto = useCallback(
+    (index: number) => {
+      pushHistory(settings, photos);
+      setPhotos((prev) => {
+        const next = prev.filter((_, i) => i !== index);
+        setSelectedIndex((curr) => {
+          if (next.length === 0) return 0;
+          if (curr >= next.length) return next.length - 1;
+          if (curr > index) return curr - 1;
+          return curr;
+        });
+        return next;
+      });
+      showToast('Foto removida.', 'info');
+    },
+    [pushHistory, settings, photos, showToast]
+  );
+
+  const handleReorderPhotos = useCallback(
+    (from: number, to: number) => {
+      if (from < 0 || to < 0 || from >= photos.length || to >= photos.length || from === to) return;
+      pushHistory(settings, photos);
+      setPhotos((prev) => {
+        const next = [...prev];
+        const [moved] = next.splice(from, 1);
+        next.splice(to, 0, moved);
+        return next;
+      });
+      setSelectedIndex((curr) => {
+        if (curr === from) return to;
+        if (from < curr && to >= curr) return curr - 1;
+        if (from > curr && to <= curr) return curr + 1;
+        return curr;
+      });
+    },
+    [photos, settings, pushHistory]
+  );
+
+  const handleClearAll = useCallback(() => {
+    pushHistory(settings, photos);
+    setPhotos([]);
+    setSelectedIndex(0);
+    showToast('Timeline limpa.', 'info');
+  }, [pushHistory, settings, photos, showToast]);
+
+  const handleUploadBgImage = useCallback(
+    async (file: File) => {
+      try {
+        const dataUrl = await fileToDataUrl(file, 1440);
+        handleSettingsChange({ background: { ...settings.background, mode: 'image', imageUrl: dataUrl } });
+        showToast('Fundo personalizado aplicado.', 'ok');
+      } catch {
+        showToast('Falha ao carregar imagem de fundo.', 'error');
+      }
+    },
+    [settings.background, handleSettingsChange, showToast]
+  );
+
+  const handleUploadWatermark = useCallback(
+    async (file: File) => {
+      try {
+        const dataUrl = await fileToDataUrl(file, 640);
+        handleSettingsChange({ watermark: { ...settings.watermark, enabled: true, imageUrl: dataUrl } });
+        showToast('Logo PNG aplicada.', 'ok');
+      } catch {
+        showToast('Falha ao carregar logo.', 'error');
+      }
+    },
+    [settings.watermark, handleSettingsChange, showToast]
+  );
+
+  const handleUploadAudio = useCallback(
+    async (file: File) => {
+      try {
+        const track = await decodeAudioFile(file);
+        setAudioTrack(track);
+        setSettings((prev) => ({
+          ...prev,
+          audio: {
+            ...prev.audio,
+            enabled: true,
+            name: track.name,
+            trimStart: 0,
+            trimEnd: 0,
+          },
+        }));
+        showToast(`Áudio carregado: ${track.name}`, 'ok');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Formato de áudio inválido.';
+        showToast(msg, 'error');
+      }
+    },
+    [showToast]
+  );
+
+  const handleRemoveAudio = useCallback(() => {
+    setAudioTrack(null);
+    setSettings((prev) => ({ ...prev, audio: { ...prev.audio, name: '' } }));
+    showToast('Trilha sonora removida.', 'info');
+  }, [showToast]);
+
+  const handleSyncPhotosToAudio = useCallback(() => {
+    if (!audioTrack || photos.length === 0) return;
+    const trimStart = Math.max(0, Math.min(settings.audio.trimStart, audioTrack.duration - 0.1));
+    const trimEnd =
+      settings.audio.trimEnd > trimStart
+        ? Math.min(settings.audio.trimEnd, audioTrack.duration)
+        : audioTrack.duration;
+    const audioLen = Math.max(1, trimEnd - trimStart);
+    const introDur = settings.intro.enabled ? settings.intro.duration : 0;
+    const outroDur = settings.showOutro ? settings.outroDuration : 0;
+    const transTotal = Math.max(0, photos.length - 1) * settings.transitionTime;
+    const available = Math.max(photos.length * 0.8, audioLen - introDur - outroDur - transTotal);
+    const perPhoto = Math.max(0.8, Math.round((available / photos.length) * 10) / 10);
+
+    pushHistory(settings, photos);
+    setPhotos((prev) => prev.map((p) => ({ ...p, durationOverride: perPhoto })));
+    showToast(`Cada foto ajustada para ${perPhoto.toFixed(1)}s.`, 'ok');
+  }, [audioTrack, photos, settings, pushHistory, showToast]);
+
+  const handleSaveProject = useCallback(() => {
+    if (photos.length === 0) return;
+    try {
+      exportProjectJson(photos, settings);
+      showToast('Projeto salvo em arquivo .ursinho.json.', 'ok');
+    } catch {
+      showToast('Falha ao salvar projeto.', 'error');
+    }
+  }, [photos, settings, showToast]);
+
+  const handleOpenProject = useCallback(
+    async (file: File) => {
+      setIsImporting(true);
+      try {
+        const loaded = await importProjectJson(file);
+        pushHistory(settings, photos);
+        setPhotos(loaded.photos);
+        setSettings((prev) => ({
+          ...prev,
+          ...loaded.settings,
+          captionStyle: { ...prev.captionStyle, ...(loaded.settings.captionStyle ?? {}) },
+          intro: { ...prev.intro, ...(loaded.settings.intro ?? {}) },
+          background: { ...prev.background, ...(loaded.settings.background ?? {}) },
+          watermark: { ...prev.watermark, ...(loaded.settings.watermark ?? {}) },
+          audio: { ...prev.audio, ...(loaded.settings.audio ?? {}) },
+        }));
+        setSelectedIndex(0);
+        showToast(`Projeto aberto (${loaded.photos.length} fotos).`, 'ok');
+      } catch {
+        showToast('Arquivo de projeto inválido.', 'error');
+      } finally {
+        setIsImporting(false);
+      }
+    },
+    [pushHistory, settings, photos, showToast]
+  );
+
+  const handleCaptureSnapshot = useCallback(
+    (timeSec: number) => {
+      if (photos.length === 0) return;
+      downloadSnapshotPng(photos, settings, renderAssets, timeSec, '1080p');
+      showToast('Capa PNG baixada em alta resolução.', 'ok');
+    },
+    [photos, settings, renderAssets, showToast]
+  );
+
+  const handleOpenExport = () => {
+    if (photos.length === 0) {
+      showToast('Importe fotos antes de exportar.', 'error');
+      return;
+    }
+    setExportProgress({
+      status: 'idle',
+      currentFrame: 0,
+      totalFrames: 0,
+      percent: 0,
+      message: '',
+    });
+    setExportOpen(true);
+  };
+
+  const handleStartExport = async () => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      await exportVideo(photos, settings, renderAssets, exportConfig, setExportProgress, controller.signal);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro desconhecido ao exportar vídeo.';
+      setExportProgress({
+        status: 'error',
+        currentFrame: 0,
+        totalFrames: 0,
+        percent: 0,
+        message: msg,
+      });
+    } finally {
+      abortRef.current = null;
+    }
+  };
+
+  const totalDuration = getTotalDuration(photos, settings);
+
+  return (
+    <div className="flex h-full flex-col bg-[#0B0D12] text-[#E6E9F0]">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-8 border-b border-[#1F2431] bg-[#0B0D12] px-5">
+        <a
+          href="#editor"
+          onClick={(e) => {
+            e.preventDefault();
+            setActiveTab('editor');
+          }}
+          className="font-display text-lg font-semibold italic tracking-tight text-white whitespace-nowrap shrink-0"
+        >
+          UrsinhO_ArTs
+        </a>
+
+        <nav className="flex items-center gap-6 text-sm font-medium">
+          <button
+            onClick={() => setActiveTab('editor')}
+            className={`border-b-2 py-4 whitespace-nowrap shrink-0 transition-colors ${
+              activeTab === 'editor'
+                ? 'border-cyan-400 text-white'
+                : 'border-transparent text-[#8B95A7] hover:text-[#D8DEE9]'
+            }`}
+          >
+            Editor
+          </button>
+          <button
+            onClick={() => setActiveTab('analise')}
+            className={`border-b-2 py-4 whitespace-nowrap shrink-0 transition-colors ${
+              activeTab === 'analise'
+                ? 'border-cyan-400 text-white'
+                : 'border-transparent text-[#8B95A7] hover:text-[#D8DEE9]'
+            }`}
+          >
+            Análise
+          </button>
+        </nav>
+
+        <div className="flex items-center shrink-0">
+          <button
+            onClick={handleOpenExport}
+            disabled={photos.length === 0}
+            className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Exportar vídeo
+          </button>
+        </div>
+      </header>
+
+      {activeTab === 'editor' ? (
+        <EditorWorkspace
+          photos={photos}
+          selectedIndex={selectedIndex}
+          onSelectIndex={setSelectedIndex}
+          settings={settings}
+          onSettingsChange={handleSettingsChange}
+          renderAssets={renderAssets}
+          audioTrack={audioTrack}
+          onImportFiles={handleImportFiles}
+          onLoadDemo={handleLoadDemo}
+          onUpdatePhotoCaption={handleUpdatePhotoCaption}
+          onUpdatePhotoDuration={handleUpdatePhotoDuration}
+          onUpdatePhotoAdjustments={handleUpdatePhotoAdjustments}
+          onDuplicatePhoto={handleDuplicatePhoto}
+          onRemovePhoto={handleRemovePhoto}
+          onReorderPhotos={handleReorderPhotos}
+          onClearAll={handleClearAll}
+          onUploadBgImage={handleUploadBgImage}
+          onUploadWatermark={handleUploadWatermark}
+          onUploadAudio={handleUploadAudio}
+          onRemoveAudio={handleRemoveAudio}
+          onSyncPhotosToAudio={handleSyncPhotosToAudio}
+          onSaveProject={handleSaveProject}
+          onOpenProject={handleOpenProject}
+          onCaptureSnapshot={handleCaptureSnapshot}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          isImporting={isImporting}
+        />
+      ) : (
+        <AnalysisView onOpenEditor={() => setActiveTab('editor')} />
+      )}
+
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        aspectRatio={settings.aspectRatio}
+        durationSec={totalDuration}
+        photoCount={photos.length}
+        hasAudioTrack={Boolean(audioTrack)}
+        config={exportConfig}
+        onConfigChange={setExportConfig}
+        progress={exportProgress}
+        onStartExport={handleStartExport}
+        onCancelExport={() => abortRef.current?.abort()}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className={`fixed top-16 right-4 z-40 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-xl ${
+            toast.tone === 'error'
+              ? 'border-rose-500/40 bg-[#1B1217] text-rose-200'
+              : toast.tone === 'ok'
+                ? 'border-emerald-500/40 bg-[#101B17] text-emerald-200'
+                : 'border-[#2C3446] bg-[#141822] text-[#E6E9F0]'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
+    </div>
+  );
+}

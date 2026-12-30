@@ -1,0 +1,1455 @@
+import type {
+  LoadedAudioTrack,
+  PhotoItem,
+  ProjectSettings,
+  SlideState,
+} from '../types/editor';
+import { sampleAudioEnergy } from './audio';
+import { drawAudioVisualizer, drawEffectsLayer } from './effects';
+import { CAPTION_FONT_CSS, PALETTES, PHOTO_FILTERS } from './palettes';
+import { buildTimelineSegments, getSlideState } from './timeline';
+
+const CAPTION_FADE_OUT = 0.4;
+const DEV_YEAR = '2026';
+
+export interface RenderAssets {
+  bgImage?: HTMLImageElement | null;
+  watermarkImage?: HTMLImageElement | null;
+  audioTrack?: LoadedAudioTrack | null;
+}
+
+function getKenBurnsAmount(settings: ProjectSettings): number {
+  if (settings.kenBurns === 'off') return 0;
+  if (settings.kenBurns === 'strong') return 0.18;
+  return 0.09;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+): void {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function buildPhotoFilterCss(photo: PhotoItem): string {
+  const adj = photo.adjustments;
+  const preset = PHOTO_FILTERS.find((f) => f.id === adj.filter)?.css ?? '';
+  const parts: string[] = [];
+  if (preset) parts.push(preset);
+  if (adj.brightness !== 100) parts.push(`brightness(${adj.brightness}%)`);
+  if (adj.contrast !== 100) parts.push(`contrast(${adj.contrast}%)`);
+  if (adj.saturation !== 100) parts.push(`saturate(${adj.saturation}%)`);
+  return parts.length > 0 ? parts.join(' ') : 'none';
+}
+
+function drawImageTransformed(
+  ctx: CanvasRenderingContext2D,
+  photo: PhotoItem,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  zoom = 1,
+  panRatioX = 0,
+  forceBlurBg = false
+): void {
+  const img = photo.image;
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!nw || !nh || dw <= 0 || dh <= 0) return;
+
+  const adj = photo.adjustments;
+  const isRotated90 = adj.rotation === 90 || adj.rotation === 270;
+  const effW = isRotated90 ? nh : nw;
+  const effH = isRotated90 ? nw : nh;
+  const imgAspect = effW / effH;
+  const areaAspect = dw / dh;
+  const useBlurBg = forceBlurBg || adj.fitMode === 'blur-bg';
+  const filterStr = buildPhotoFilterCss(photo);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(dx, dy, dw, dh);
+  ctx.clip();
+
+  if (useBlurBg) {
+    // Draw zoomed blurred background so photo fits without cropping
+    ctx.save();
+    ctx.filter = filterStr === 'none' ? 'blur(22px) brightness(0.62)' : `${filterStr} blur(22px) brightness(0.62)`;
+    const bgScale = Math.max(dw / effW, dh / effH) * 1.15;
+    ctx.translate(dx + dw / 2, dy + dh / 2);
+    if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
+    if (adj.flipH) ctx.scale(-1, 1);
+    ctx.drawImage(img, (-nw * bgScale) / 2, (-nh * bgScale) / 2, nw * bgScale, nh * bgScale);
+    ctx.restore();
+
+    // Draw sharp foreground fitted cleanly inside container
+    ctx.save();
+    ctx.filter = filterStr;
+    const fgScale = Math.min(dw / effW, dh / effH) * Math.max(1, zoom);
+    ctx.translate(dx + dw / 2, dy + dh / 2);
+    if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
+    if (adj.flipH) ctx.scale(-1, 1);
+    ctx.drawImage(img, (-nw * fgScale) / 2, (-nh * fgScale) / 2, nw * fgScale, nh * fgScale);
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  // Standard cover mode respecting focal point, zoom, rotation, flip, and color filters
+  ctx.filter = filterStr;
+  const safeZoom = Math.max(1, zoom);
+  let baseScale = Math.max(dw / effW, dh / effH) * safeZoom;
+  const drawW = nw * baseScale;
+  const drawH = nh * baseScale;
+
+  let shiftY = 0;
+  if (imgAspect < areaAspect) {
+    const excessY = Math.max(0, (effH * baseScale - dh) / 2);
+    if (adj.focalPoint === 'top') shiftY = excessY * 0.85;
+    else if (adj.focalPoint === 'bottom') shiftY = -excessY * 0.85;
+  }
+  const excessX = Math.max(0, (effW * baseScale - dw) / 2);
+  const shiftX = -panRatioX * excessX;
+
+  ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY);
+  if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
+  if (adj.flipH) ctx.scale(-1, 1);
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  const lines: string[] = [];
+  let i = 0;
+  while (i < words.length && lines.length < maxLines - 1) {
+    let line = words[i++];
+    while (i < words.length) {
+      const next = `${line} ${words[i]}`;
+      if (ctx.measureText(next).width <= maxWidth) {
+        line = next;
+        i++;
+      } else break;
+    }
+    lines.push(line);
+  }
+  if (i < words.length) {
+    let rest = words.slice(i).join(' ');
+    if (ctx.measureText(rest).width > maxWidth) {
+      while (rest.length > 1 && ctx.measureText(`${rest}…`).width > maxWidth) {
+        rest = rest.slice(0, -1).trimEnd();
+      }
+      rest = `${rest}…`;
+    }
+    lines.push(rest);
+  }
+  return lines;
+}
+
+function hexGlow(hex: string, alpha = 0.55): string {
+  if (hex.startsWith('#') && hex.length === 7) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(0, 229, 255, ${alpha})`;
+}
+
+interface LayoutMetrics {
+  width: number;
+  height: number;
+  minDim: number;
+  s: number;
+  isLandscape: boolean;
+  isSquare: boolean;
+  titleY: number;
+  stageCenterY: number;
+  captionTopY: number;
+  badgeCenterY: number;
+}
+
+function getLayoutMetrics(width: number, height: number, settings: ProjectSettings): LayoutMetrics {
+  const aspect = width / height;
+  const isLandscape = aspect > 1.2;
+  const isSquare = aspect >= 0.85 && aspect <= 1.2;
+  const minDim = Math.min(width, height);
+  const s = minDim / 1080;
+
+  const titleY = settings.showBrandTitle ? (isLandscape ? height * 0.09 : height * 0.082) : 0;
+  const topClear = settings.showBrandTitle ? titleY + height * 0.055 : height * 0.045;
+  const bottomReserve =
+    (settings.showCaptions && settings.captionStyle.position === 'bottom' ? height * 0.11 : 0) +
+    (settings.showProjectBadge ? height * 0.09 : 0) +
+    height * 0.035;
+
+  const availableH = Math.max(height * 0.45, height - topClear - bottomReserve);
+  const stageCenterY = topClear + availableH * 0.5;
+  const captionTopY = topClear + availableH + height * 0.012;
+  const badgeCenterY = Math.min(height - height * 0.075, height - height * 0.075);
+
+  return { width, height, minDim, s, isLandscape, isSquare, titleY, stageCenterY, captionTopY, badgeCenterY };
+}
+
+function drawBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  settings: ProjectSettings,
+  assets: RenderAssets
+): void {
+  const palette = PALETTES[settings.palette];
+  const bg = settings.background;
+
+  if (bg.mode === 'solid') {
+    ctx.fillStyle = bg.solidColor || '#0d1017';
+    ctx.fillRect(0, 0, width, height);
+  } else if (bg.mode === 'gradient') {
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, bg.gradientStart || '#14182a');
+    grad.addColorStop(1, bg.gradientEnd || '#2e1635');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  } else if (bg.mode === 'image' && assets.bgImage) {
+    const img = assets.bgImage;
+    const nw = img.naturalWidth || img.width;
+    const nh = img.naturalHeight || img.height;
+    const scale = Math.max(width / nw, height / nh);
+    ctx.save();
+    ctx.filter = 'brightness(0.55) blur(4px)';
+    ctx.drawImage(img, (width - nw * scale) / 2, (height - nh * scale) / 2, nw * scale, nh * scale);
+    ctx.restore();
+  } else {
+    const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+    bgGrad.addColorStop(0, palette.bgStops[0]);
+    bgGrad.addColorStop(0.5, palette.bgStops[1]);
+    bgGrad.addColorStop(1, palette.bgStops[2]);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const ambient = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.max(width, height) * 0.7);
+  ambient.addColorStop(0, palette.ambientPrimary);
+  ambient.addColorStop(0.5, palette.ambientSecondary);
+  ambient.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = ambient;
+  ctx.fillRect(0, 0, width, height);
+}
+
+// ==================== STYLES ====================
+
+function drawCarouselStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const total = photos.length;
+  if (total === 0) return;
+  const s = layout.s;
+  const thetaStep = 360 / total;
+  const rotationAngle = -slideState.effectiveIndex * thetaStep;
+  const radius = layout.isLandscape ? layout.width * 0.32 : layout.width * 0.4;
+  const baseW = (layout.isLandscape ? 235 : 225) * s;
+  const baseH = (layout.isLandscape ? 305 : layout.isSquare ? 290 : 320) * s;
+  const frontBoost = layout.isLandscape ? 1.85 : layout.isSquare ? 1.95 : 2.35;
+
+  const cards = photos.map((_, i) => {
+    const angleRad = ((thetaStep * i + rotationAngle) * Math.PI) / 180;
+    const x = layout.width / 2 + Math.sin(angleRad) * radius;
+    const z = Math.cos(angleRad) * radius;
+    const baseScale = (z + radius * 2) / (radius * 3);
+    let normAngle = ((angleRad % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    if (normAngle > Math.PI) normAngle -= 2 * Math.PI;
+    const maxBoostAngle = (thetaStep * Math.PI) / 180;
+    const rawFront = Math.max(0, 1 - Math.abs(normAngle) / Math.max(0.0001, maxBoostAngle));
+    const frontFactor = rawFront * rawFront * (3 - 2 * rawFront);
+    const totalScale = baseScale * (1 + frontFactor * frontBoost);
+    return { index: i, x, y: layout.stageCenterY, z, w: baseW * totalScale, h: baseH * totalScale, scale: totalScale, angleRad, frontFactor };
+  });
+
+  cards.sort((a, b) => a.z - b.z);
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  for (const card of cards) {
+    const photo = photos[card.index];
+    if (!photo) continue;
+    const radiusPx = 18 * card.scale;
+    const zoom = card.frontFactor > 0.55 ? 1 + kbProgress * kbAmount : 1;
+    const panRatio = card.frontFactor > 0.55 && kbAmount > 0 ? (kbProgress - 0.5) * 0.5 * (card.index % 2 === 0 ? 1 : -1) : 0;
+
+    ctx.save();
+    ctx.translate(card.x, card.y);
+    ctx.rotate(Math.sin(card.angleRad) * 0.065);
+    ctx.globalAlpha = Math.min(1, 0.36 + card.scale * 0.55 + card.frontFactor * 0.32);
+    ctx.shadowColor = card.frontFactor > 0.5 ? hexGlow(accentB) : hexGlow(accentA);
+    ctx.shadowBlur = (16 + card.frontFactor * 36) * s;
+    ctx.shadowOffsetY = 10 * s;
+    drawRoundedRect(ctx, -card.w / 2, -card.h / 2, card.w, card.h, radiusPx);
+    ctx.fillStyle = '#0e1118';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.save();
+    drawRoundedRect(ctx, -card.w / 2, -card.h / 2, card.w, card.h, radiusPx);
+    ctx.clip();
+    drawImageTransformed(ctx, photo, -card.w / 2, -card.h / 2, card.w, card.h, zoom, panRatio);
+    ctx.restore();
+
+    const grad = ctx.createLinearGradient(-card.w / 2, -card.h / 2, card.w / 2, card.h / 2);
+    grad.addColorStop(0, card.frontFactor > 0.5 ? accentB : 'rgba(255,255,255,0.55)');
+    grad.addColorStop(1, accentA);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = (2.2 + card.frontFactor * 2.2) * s;
+    drawRoundedRect(ctx, -card.w / 2, -card.h / 2, card.w, card.h, radiusPx);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawMosaicStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const total = photos.length;
+  if (total === 0) return;
+  const s = layout.s;
+  const cx = layout.width / 2;
+  const cy = layout.stageCenterY;
+  const currentIdx = slideState.currentPhotoIndex;
+  const mainW = (layout.isLandscape ? 520 : 540) * s;
+  const mainH = (layout.isLandscape ? 600 : layout.isSquare ? 580 : 720) * s;
+  const orbW = 210 * s;
+  const orbH = 265 * s;
+  const orbitRx = layout.isLandscape ? layout.width * 0.34 : 310 * s;
+  const orbitRy = layout.isLandscape ? layout.height * 0.16 : 190 * s;
+  const orbitCount = Math.min(3, Math.max(0, total - 1));
+
+  const orbiters = Array.from({ length: orbitCount }, (_, k) => {
+    const idx = (currentIdx + k + 1) % total;
+    const rad = (((k / orbitCount) * 360 + t * 18) * Math.PI) / 180;
+    return { idx, rad, depth: (Math.sin(rad) + 1) / 2 };
+  }).sort((a, b) => a.depth - b.depth);
+
+  for (const orb of orbiters) {
+    const photo = photos[orb.idx];
+    if (!photo) continue;
+    const ox = cx + Math.cos(orb.rad) * orbitRx;
+    const oy = cy + Math.sin(orb.rad) * orbitRy;
+    const scale = 0.72 + orb.depth * 0.2;
+    const w = orbW * scale;
+    const h = orbH * scale;
+    ctx.save();
+    ctx.globalAlpha = 0.5 + orb.depth * 0.38;
+    ctx.translate(ox, oy);
+    ctx.rotate(Math.sin(orb.rad) * 0.1);
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 14 * s);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, photo, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.48)';
+    ctx.lineWidth = 2 * s;
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 14 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const popScale = (1 + Math.sin(t * 2.2) * 0.02) * (slideState.inTransition ? 0.92 + slideState.easedProgress * 0.08 : 1);
+  const w = mainW * popScale;
+  const h = mainH * popScale;
+  const mainPhoto = photos[currentIdx];
+  if (mainPhoto) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.shadowColor = hexGlow(accentB);
+    ctx.shadowBlur = 42 * s;
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 22 * s);
+    ctx.fillStyle = '#0b0d12';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.save();
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 22 * s);
+    ctx.clip();
+    drawImageTransformed(ctx, mainPhoto, -w / 2, -h / 2, w, h, 1 + kbProgress * kbAmount);
+    ctx.restore();
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 4.5 * s;
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 22 * s);
+    ctx.stroke();
+    ctx.strokeStyle = accentA;
+    ctx.lineWidth = 2 * s;
+    drawRoundedRect(ctx, -w / 2 + 6 * s, -h / 2 + 6 * s, w - 12 * s, h - 12 * s, 17 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawPolaroidStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentB: string
+): void {
+  const total = photos.length;
+  if (total === 0) return;
+  const s = layout.s;
+  const cx = layout.width / 2;
+  const cy = layout.stageCenterY;
+  const current = slideState.currentPhotoIndex;
+  const polaroidW = (layout.isLandscape ? 430 : 490) * s;
+  const polaroidH = (layout.isLandscape ? 515 : 605) * s;
+  const border = 22 * s;
+  const bottomBorder = 98 * s;
+  const wobble = Math.sin(t * 1.8) * 0.025;
+  const floatY = Math.sin(t * 1.5) * 9 * s;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const transEase = slideState.inTransition ? slideState.easedProgress : 1;
+  const spread = layout.isLandscape ? 235 * s : 145 * s;
+
+  const layers =
+    total > 1
+      ? [
+          { idx: (current - 1 + total) % total, ox: -spread, oy: -18 * s, rot: -0.24, sc: 0.78, a: 0.72, cur: false },
+          { idx: (current + 1) % total, ox: spread, oy: 22 * s, rot: 0.21, sc: 0.78, a: 0.72, cur: false },
+          { idx: current, ox: 0, oy: (1 - transEase) * 28 * s, rot: -0.035, sc: 0.88 + transEase * 0.12, a: 1, cur: true },
+        ]
+      : [{ idx: 0, ox: 0, oy: 0, rot: -0.025, sc: 1, a: 1, cur: true }];
+
+  layers.forEach((l, li) => {
+    const photo = photos[l.idx];
+    if (!photo) return;
+    ctx.save();
+    ctx.translate(cx + l.ox, cy + l.oy + (l.cur ? floatY : floatY * 0.45));
+    ctx.rotate(l.rot + wobble * (li === 0 ? 0.65 : li === 1 ? -0.7 : 1));
+    ctx.scale(l.sc, l.sc);
+    ctx.globalAlpha = l.a;
+    ctx.shadowColor = l.cur ? hexGlow(accentB) : 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = l.cur ? 38 * s : 30 * s;
+    ctx.shadowOffsetY = 14 * s;
+    ctx.fillStyle = '#f6f6ef';
+    drawRoundedRect(ctx, -polaroidW / 2, -polaroidH / 2, polaroidW, polaroidH, 10 * s);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    const px = -polaroidW / 2 + border;
+    const py = -polaroidH / 2 + border;
+    const pw = polaroidW - border * 2;
+    const ph = polaroidH - border - bottomBorder;
+    drawImageTransformed(ctx, photo, px, py, pw, ph, l.cur ? 1 + kbProgress * kbAmount : 1);
+    ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+    ctx.lineWidth = 1.5 * s;
+    ctx.strokeRect(px, py, pw, ph);
+
+    ctx.fillStyle = '#262626';
+    ctx.font = `italic 600 ${Math.round(28 * s)}px Fraunces, Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const raw = photo.caption.trim() || `#${l.idx + 1}`;
+    ctx.fillText(raw.length > 22 ? `${raw.slice(0, 21)}…` : raw, 0, polaroidH / 2 - bottomBorder / 2);
+
+    if (l.cur) {
+      ctx.strokeStyle = accentB;
+      ctx.lineWidth = 3 * s;
+      drawRoundedRect(ctx, -polaroidW / 2, -polaroidH / 2, polaroidW, polaroidH, 10 * s);
+      ctx.stroke();
+    }
+    ctx.restore();
+  });
+}
+
+function drawFilmStripStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentB: string
+): void {
+  const total = photos.length;
+  if (total === 0) return;
+  const s = layout.s;
+  const stripH = layout.isLandscape ? layout.height * 0.56 : layout.isSquare ? layout.height * 0.56 : layout.height * 0.42;
+  const stripTop = layout.stageCenterY - stripH / 2;
+  const stripBottom = stripTop + stripH;
+
+  ctx.fillStyle = '#090a0d';
+  ctx.fillRect(0, stripTop, layout.width, stripH);
+
+  const photoH = stripH - 82 * s;
+  const photoW = layout.isLandscape ? photoH * 1.15 : layout.isSquare ? photoH * 0.85 : photoH * 0.72;
+  const stepWidth = photoW + 28 * s;
+  const photoY = stripTop + 41 * s;
+  const continuousCenterX = layout.width / 2 - slideState.effectiveIndex * stepWidth;
+  const holeSpacing = 56 * s;
+  const holeOffset = ((continuousCenterX * 0.65 - t * 22 * s) % holeSpacing + holeSpacing) % holeSpacing;
+
+  ctx.fillStyle = '#1b1f29';
+  for (let x = holeOffset - holeSpacing; x < layout.width + holeSpacing; x += holeSpacing) {
+    drawRoundedRect(ctx, x, stripTop + 12 * s, 24 * s, 18 * s, 4 * s);
+    ctx.fill();
+    drawRoundedRect(ctx, x, stripBottom - 30 * s, 24 * s, 18 * s, 4 * s);
+    ctx.fill();
+  }
+
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const loopW = total * stepWidth;
+
+  for (let wrap = -2; wrap <= 2; wrap++) {
+    for (let i = 0; i < total; i++) {
+      const photo = photos[i];
+      if (!photo) continue;
+      const cx = continuousCenterX + i * stepWidth + wrap * loopW;
+      if (cx + photoW < -40 || cx - photoW > layout.width + 40) continue;
+      const focus = 1 - Math.min(1, Math.abs(cx - layout.width / 2) / stepWidth);
+      ctx.save();
+      ctx.translate(cx, photoY + photoH / 2);
+      ctx.scale(0.9 + focus * 0.14, 0.9 + focus * 0.14);
+      ctx.globalAlpha = 0.55 + focus * 0.45;
+      ctx.fillStyle = '#eceef2';
+      drawRoundedRect(ctx, -photoW / 2 - 5 * s, -photoH / 2 - 5 * s, photoW + 10 * s, photoH + 10 * s, 6 * s);
+      ctx.fill();
+      drawImageTransformed(ctx, photo, -photoW / 2, -photoH / 2, photoW, photoH, focus > 0.6 ? 1 + kbProgress * kbAmount : 1);
+      if (focus > 0.55) {
+        ctx.strokeStyle = accentB;
+        ctx.lineWidth = 4 * s;
+        ctx.strokeRect(-photoW / 2, -photoH / 2, photoW, photoH);
+      }
+      ctx.restore();
+    }
+  }
+}
+
+function drawZoomFlashStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const cx = layout.width / 2;
+  const cy = layout.stageCenterY;
+  const baseW = (layout.isLandscape ? 580 : layout.isSquare ? 590 : 620) * s;
+  const baseH = (layout.isLandscape ? 540 : layout.isSquare ? 610 : 820) * s;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0.5;
+  const scale = (1 + Math.sin(t * 2.0) * 0.025) * (slideState.inTransition ? 0.94 + slideState.easedProgress * 0.06 : 1);
+  const w = baseW * scale;
+  const h = baseH * scale;
+
+  for (let r = 0; r < 3; r++) {
+    const rp = (t * 0.48 + r * 0.333) % 1;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = (1 - rp) * 0.4;
+    ctx.strokeStyle = r % 2 === 0 ? accentB : accentA;
+    ctx.lineWidth = 2.6 * s;
+    drawRoundedRect(ctx, -(w * (0.95 + rp * 0.45)) / 2, -(h * (0.95 + rp * 0.45)) / 2, w * (0.95 + rp * 0.45), h * (0.95 + rp * 0.45), 28 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.sin(t * 1.1) * 0.012);
+  ctx.shadowColor = hexGlow(accentB);
+  ctx.shadowBlur = 44 * s;
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 24 * s);
+  ctx.fillStyle = '#0b0d12';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.save();
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 24 * s);
+  ctx.clip();
+  drawImageTransformed(ctx, photo, -w / 2, -h / 2, w, h, 1 + kbProgress * kbAmount);
+  ctx.restore();
+  ctx.strokeStyle = accentA;
+  ctx.lineWidth = 4.5 * s;
+  drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 24 * s);
+  ctx.stroke();
+  ctx.strokeStyle = accentB;
+  ctx.lineWidth = 2 * s;
+  drawRoundedRect(ctx, -w / 2 + 6 * s, -h / 2 + 6 * s, w - 12 * s, h - 12 * s, 19 * s);
+  ctx.stroke();
+  ctx.restore();
+
+  if (slideState.isPaused && slideState.timeInPhoto < 0.22) {
+    ctx.fillStyle = `rgba(255,255,255,${(1 - slideState.timeInPhoto / 0.22) * 0.42})`;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+  }
+}
+
+function drawBlurredBackdropStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentB: string
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const w = layout.isLandscape ? layout.width * 0.72 : layout.width * 0.84;
+  const h = layout.isLandscape ? layout.height * 0.66 : layout.isSquare ? layout.height * 0.68 : layout.height * 0.62;
+  const x = (layout.width - w) / 2;
+  const y = layout.stageCenterY - h / 2;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  ctx.save();
+  ctx.globalAlpha = slideState.inTransition ? 0.5 + 0.5 * Math.abs(slideState.easedProgress - 0.5) * 2 : 1;
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 40 * s;
+  drawRoundedRect(ctx, x, y, w, h, 24 * s);
+  ctx.fillStyle = '#0d1017';
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, 24 * s);
+  ctx.clip();
+  drawImageTransformed(ctx, photo, x, y, w, h, 1 + kbProgress * (kbAmount * 0.6), 0, true);
+  ctx.restore();
+
+  ctx.strokeStyle = `${accentB}aa`;
+  ctx.lineWidth = 3 * s;
+  drawRoundedRect(ctx, x, y, w, h, 24 * s);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCube3DStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const s = layout.s;
+  const w = (layout.isLandscape ? 580 : 620) * s;
+  const h = (layout.isLandscape ? 540 : layout.isSquare ? 620 : 820) * s;
+  const cx = layout.width / 2;
+  const cy = layout.stageCenterY;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  if (!slideState.inTransition) {
+    const p = photos[slideState.currentPhotoIndex];
+    if (!p) return;
+    ctx.save();
+    ctx.translate(cx, cy);
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 20 * s);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, p, -w / 2, -h / 2, w, h, 1 + kbProgress * kbAmount);
+    ctx.restore();
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 4 * s;
+    drawRoundedRect(ctx, -w / 2, -h / 2, w, h, 20 * s);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  const prog = slideState.easedProgress;
+  const fromPhoto = photos[slideState.fromIndex];
+  const toPhoto = photos[slideState.toIndex];
+
+  // Leaving face
+  if (fromPhoto) {
+    const scaleX = Math.max(0.02, 1 - prog);
+    const faceW = w * scaleX;
+    const x = cx - w / 2;
+    ctx.save();
+    ctx.globalAlpha = 1 - prog * 0.45;
+    drawRoundedRect(ctx, x, cy - h / 2, faceW, h, 14 * s);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, fromPhoto, x, cy - h / 2, faceW, h);
+    ctx.fillStyle = `rgba(0,0,0,${prog * 0.55})`;
+    ctx.fillRect(x, cy - h / 2, faceW, h);
+    ctx.restore();
+    ctx.strokeStyle = accentA;
+    ctx.lineWidth = 3 * s;
+    drawRoundedRect(ctx, x, cy - h / 2, faceW, h, 14 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Entering face
+  if (toPhoto) {
+    const scaleX = Math.max(0.02, prog);
+    const faceW = w * scaleX;
+    const x = cx + w / 2 - faceW;
+    ctx.save();
+    ctx.globalAlpha = 0.55 + prog * 0.45;
+    drawRoundedRect(ctx, x, cy - h / 2, faceW, h, 14 * s);
+    ctx.save();
+    ctx.clip();
+    drawImageTransformed(ctx, toPhoto, x, cy - h / 2, faceW, h);
+    ctx.fillStyle = `rgba(0,0,0,${(1 - prog) * 0.5})`;
+    ctx.fillRect(x, cy - h / 2, faceW, h);
+    ctx.restore();
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 3 * s;
+    drawRoundedRect(ctx, x, cy - h / 2, faceW, h, 14 * s);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawMagazineStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentA: string
+): void {
+  const total = photos.length;
+  const s = layout.s;
+  const pageW = (layout.isLandscape ? 600 : 620) * s;
+  const pageH = (layout.isLandscape ? 540 : layout.isSquare ? 640 : 840) * s;
+  const x = layout.width / 2 - pageW / 2;
+  const y = layout.stageCenterY - pageH / 2;
+  const curIdx = slideState.inTransition ? slideState.toIndex : slideState.currentPhotoIndex;
+  const curPhoto = photos[curIdx];
+  if (!curPhoto) return;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  // Underlying editorial sheet
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 42 * s;
+  ctx.fillStyle = '#f8f7f3';
+  ctx.fillRect(x, y, pageW, pageH);
+  ctx.shadowBlur = 0;
+
+  const pad = 26 * s;
+  drawImageTransformed(ctx, curPhoto, x + pad, y + pad, pageW - pad * 2, pageH - pad * 3.4, 1 + kbProgress * kbAmount * 0.5);
+
+  ctx.fillStyle = '#18181b';
+  ctx.font = `600 ${Math.round(22 * s)}px 'JetBrains Mono', monospace`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`EDIÇÃO ${String(curIdx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`, x + pad, y + pageH - pad * 1.3);
+  ctx.fillStyle = accentA;
+  ctx.fillRect(x + pageW - pad - 56 * s, y + pageH - pad * 1.35, 56 * s, 4 * s);
+  ctx.restore();
+
+  // Turning page sweep during transition
+  if (slideState.inTransition) {
+    const prevPhoto = photos[slideState.fromIndex];
+    if (prevPhoto) {
+      const remainW = Math.max(0, pageW * (1 - slideState.easedProgress));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, remainW, pageH);
+      ctx.clip();
+      ctx.fillStyle = '#f8f7f3';
+      ctx.fillRect(x, y, pageW, pageH);
+      drawImageTransformed(ctx, prevPhoto, x + pad, y + pad, pageW - pad * 2, pageH - pad * 3.4);
+      const spineGrad = ctx.createLinearGradient(x + remainW - 60 * s, 0, x + remainW, 0);
+      spineGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      spineGrad.addColorStop(1, 'rgba(0,0,0,0.45)');
+      ctx.fillStyle = spineGrad;
+      ctx.fillRect(x, y, pageW, pageH);
+      ctx.restore();
+    }
+  }
+}
+
+function drawGlitchStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const photo = photos[slideState.currentPhotoIndex];
+  if (!photo) return;
+  const s = layout.s;
+  const w = (layout.isLandscape ? 620 : 650) * s;
+  const h = (layout.isLandscape ? 540 : layout.isSquare ? 620 : 840) * s;
+  const x = layout.width / 2 - w / 2;
+  const y = layout.stageCenterY - h / 2;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+  const glitchPower = slideState.inTransition
+    ? Math.sin(slideState.transitionProgress * Math.PI) * 18 * s
+    : Math.sin(t * 21) > 0.94
+      ? 6 * s
+      : 0;
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, w, h, 14 * s);
+  ctx.clip();
+
+  if (glitchPower > 0.5) {
+    ctx.save();
+    ctx.globalAlpha = 0.65;
+    drawImageTransformed(ctx, photo, x - glitchPower, y, w, h, 1 + kbProgress * kbAmount);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `${accentA}44`;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalAlpha = 0.65;
+    drawImageTransformed(ctx, photo, x + glitchPower, y, w, h, 1 + kbProgress * kbAmount);
+    ctx.globalCompositeOperation = 'screen';
+    ctx.fillStyle = `${accentB}44`;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+
+  ctx.globalAlpha = glitchPower > 0.5 ? 0.78 : 1;
+  drawImageTransformed(ctx, photo, x, y, w, h, 1 + kbProgress * kbAmount);
+
+  // Subtle VHS scanlines
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  for (let ly = y; ly < y + h; ly += Math.max(4, 6 * s)) {
+    ctx.fillRect(x, ly, w, 1.8 * s);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = glitchPower > 0.5 ? accentA : accentB;
+  ctx.lineWidth = 3.5 * s;
+  drawRoundedRect(ctx, x, y, w, h, 14 * s);
+  ctx.stroke();
+}
+
+function drawSplitStyle(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  kbAmount: number,
+  accentA: string,
+  accentB: string
+): void {
+  const total = photos.length;
+  const s = layout.s;
+  const curIdx = slideState.currentPhotoIndex;
+  const nextIdx = (curIdx + 1) % total;
+  const pA = photos[curIdx];
+  const pB = photos[nextIdx];
+  if (!pA || !pB) return;
+
+  const pad = 34 * s;
+  const gap = 18 * s;
+  const topY = layout.stageCenterY - (layout.isLandscape ? 255 : 360) * s;
+  const totalH = (layout.isLandscape ? 510 : 720) * s;
+  const kbProgress = slideState.photoDuration > 0 ? Math.min(1, slideState.timeInPhoto / slideState.photoDuration) : 0;
+
+  if (layout.isLandscape) {
+    const halfW = (layout.width - pad * 2 - gap) / 2;
+    ctx.save();
+    drawRoundedRect(ctx, pad, topY, halfW, totalH, 18 * s);
+    ctx.clip();
+    drawImageTransformed(ctx, pA, pad, topY, halfW, totalH, 1 + kbProgress * kbAmount);
+    ctx.restore();
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 3.5 * s;
+    drawRoundedRect(ctx, pad, topY, halfW, totalH, 18 * s);
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundedRect(ctx, pad + halfW + gap, topY, halfW, totalH, 18 * s);
+    ctx.clip();
+    drawImageTransformed(ctx, pB, pad + halfW + gap, topY, halfW, totalH);
+    ctx.restore();
+    ctx.strokeStyle = accentA;
+    ctx.lineWidth = 2.5 * s;
+    drawRoundedRect(ctx, pad + halfW + gap, topY, halfW, totalH, 18 * s);
+    ctx.stroke();
+  } else {
+    const mainH = totalH * 0.64;
+    const subH = totalH - mainH - gap;
+    const fullW = layout.width - pad * 2;
+    ctx.save();
+    drawRoundedRect(ctx, pad, topY, fullW, mainH, 18 * s);
+    ctx.clip();
+    drawImageTransformed(ctx, pA, pad, topY, fullW, mainH, 1 + kbProgress * kbAmount);
+    ctx.restore();
+    ctx.strokeStyle = accentB;
+    ctx.lineWidth = 3.5 * s;
+    drawRoundedRect(ctx, pad, topY, fullW, mainH, 18 * s);
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundedRect(ctx, pad, topY + mainH + gap, fullW, subH, 18 * s);
+    ctx.clip();
+    drawImageTransformed(ctx, pB, pad, topY + mainH + gap, fullW, subH);
+    ctx.restore();
+    ctx.strokeStyle = accentA;
+    ctx.lineWidth = 2.5 * s;
+    drawRoundedRect(ctx, pad, topY + mainH + gap, fullW, subH, 18 * s);
+    ctx.stroke();
+  }
+}
+
+// ==================== BRAND, INTRO, OUTRO, CAPTIONS, OVERLAYS ====================
+
+function drawBrandTitle(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  layout: LayoutMetrics,
+  accentA: string
+): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const maxWidth = layout.width * 0.88;
+  let fontSize = (layout.isLandscape ? 58 : 72) * layout.s;
+  const fontFamily = "Fraunces, Georgia, 'Times New Roman', serif";
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic 700 ${Math.round(fontSize)}px ${fontFamily}`;
+  const m = ctx.measureText(clean);
+  if (m.width > maxWidth) {
+    fontSize = Math.max(18, fontSize * (maxWidth / m.width));
+    ctx.font = `italic 700 ${Math.round(fontSize)}px ${fontFamily}`;
+  }
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 30 * layout.s;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(clean, layout.width / 2, layout.titleY);
+  ctx.restore();
+}
+
+function drawNeonProjectBadge(
+  ctx: CanvasRenderingContext2D,
+  projectName: string,
+  layout: LayoutMetrics,
+  t: number,
+  accentA: string,
+  accentB: string
+): void {
+  const clean = projectName.trim();
+  if (!clean) return;
+  const s = layout.s;
+  const centerY = layout.badgeCenterY;
+  const fontFamily = "Fraunces, Georgia, 'Times New Roman', serif";
+  let fontSize = (layout.isLandscape ? 38 : 44) * s;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic 700 ${Math.round(fontSize)}px ${fontFamily}`;
+  const maxWidth = layout.width * 0.86;
+  let m = ctx.measureText(clean);
+  if (m.width > maxWidth - 70 * s) {
+    fontSize = Math.max(18, fontSize * ((maxWidth - 70 * s) / m.width));
+    ctx.font = `italic 700 ${Math.round(fontSize)}px ${fontFamily}`;
+    m = ctx.measureText(clean);
+  }
+  const pillW = Math.min(layout.width * 0.9, Math.max(m.width + 76 * s, 300 * s));
+  const pillH = fontSize + 26 * s;
+  const pillX = layout.width / 2 - pillW / 2;
+  const pillY = centerY - pillH / 2;
+  const pulse = 0.84 + Math.sin(t * 4.2) * 0.16;
+
+  ctx.fillStyle = 'rgba(10, 8, 22, 0.58)';
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+  ctx.fill();
+
+  ctx.strokeStyle = accentA;
+  ctx.globalAlpha = 0.88 * pulse;
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 22 * s * pulse;
+  ctx.lineWidth = 4 * s;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = accentB;
+  ctx.shadowColor = accentB;
+  ctx.shadowBlur = 12 * s;
+  ctx.lineWidth = 2 * s;
+  drawRoundedRect(ctx, pillX + 3 * s, pillY + 3 * s, pillW - 6 * s, pillH - 6 * s, (pillH - 6 * s) / 2);
+  ctx.stroke();
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff9ff';
+  ctx.shadowColor = accentB;
+  ctx.shadowBlur = 12 * s;
+  ctx.fillText(clean, layout.width / 2, centerY);
+  ctx.restore();
+}
+
+function drawCaption(
+  ctx: CanvasRenderingContext2D,
+  captionText: string,
+  layout: LayoutMetrics,
+  settings: ProjectSettings,
+  slideState: SlideState,
+  alphaBase: number
+): void {
+  const clean = captionText.trim();
+  if (!clean || alphaBase <= 0.01) return;
+
+  const cs = settings.captionStyle;
+  const anim = cs.animation;
+  const enterT = slideState.isPaused ? Math.min(1, slideState.timeInPhoto / 0.5) : 0;
+
+  let displayText = clean;
+  let alpha = alphaBase;
+  let offsetY = 0;
+
+  if (anim === 'typewriter' && slideState.isPaused) {
+    const chars = Math.max(1, Math.floor(clean.length * Math.min(1, slideState.timeInPhoto / 0.9)));
+    displayText = clean.slice(0, chars);
+  } else if (anim === 'fade') {
+    alpha *= slideState.isPaused ? enterT : 0.45;
+  } else if (anim === 'slide') {
+    alpha *= slideState.isPaused ? enterT : 0.4;
+    offsetY = (1 - enterT) * 26 * layout.s;
+  }
+
+  const s = layout.s;
+  const sizeMul = cs.size === 'sm' ? 0.8 : cs.size === 'lg' ? 1.2 : 1;
+  let fontSize = (layout.isLandscape ? 30 : 34) * s * sizeMul;
+  const fontFamily = CAPTION_FONT_CSS[cs.font];
+  const paddingX = 28 * s;
+  const paddingY = 12 * s;
+  const maxWidth = layout.width * 0.86;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 ${Math.round(fontSize)}px ${fontFamily}`;
+
+  let lines = wrapTextLines(ctx, displayText, maxWidth - paddingX * 2, 2);
+  if (lines.length > 1) {
+    const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+    if (widest > maxWidth - paddingX * 2) {
+      fontSize = Math.max(15, fontSize * ((maxWidth - paddingX * 2) / widest));
+      ctx.font = `600 ${Math.round(fontSize)}px ${fontFamily}`;
+      lines = wrapTextLines(ctx, displayText, maxWidth - paddingX * 2, 2);
+    }
+  }
+
+  const lineHeight = fontSize * 1.28;
+  const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const pillW = Math.min(layout.width * 0.9, maxLineW + paddingX * 2);
+  const pillH = lines.length * lineHeight + paddingY * 2;
+  const pillX = layout.width / 2 - pillW / 2;
+
+  let pillY = layout.captionTopY;
+  if (cs.position === 'top') pillY = layout.titleY + 56 * s;
+  else if (cs.position === 'center') pillY = layout.height / 2 - pillH / 2;
+  pillY += offsetY;
+
+  ctx.fillStyle = cs.bgColor ? `${cs.bgColor}bf` : 'rgba(7,9,16,0.72)';
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 16 * s);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 1.5 * s;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 16 * s);
+  ctx.stroke();
+
+  ctx.fillStyle = cs.color || '#f8fafc';
+  const startY = pillY + paddingY + lineHeight / 2;
+  lines.forEach((line, idx) => ctx.fillText(line, layout.width / 2, startY + idx * lineHeight));
+  ctx.restore();
+}
+
+function drawFreeOverlays(
+  ctx: CanvasRenderingContext2D,
+  settings: ProjectSettings,
+  layout: LayoutMetrics
+): void {
+  const s = layout.s;
+  for (const ov of settings.overlays) {
+    const clean = ov.text.trim();
+    if (!clean) continue;
+    const x = ov.x * layout.width;
+    const y = ov.y * layout.height;
+    const fontSize = Math.max(14, ov.size * s);
+    ctx.save();
+    ctx.font = `700 ${Math.round(fontSize)}px ${CAPTION_FONT_CSS[ov.font]}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (ov.bgColor) {
+      const m = ctx.measureText(clean);
+      const padX = 16 * s;
+      const padY = 8 * s;
+      ctx.fillStyle = ov.bgColor;
+      drawRoundedRect(ctx, x - m.width / 2 - padX, y - fontSize / 2 - padY, m.width + padX * 2, fontSize + padY * 2, 12 * s);
+      ctx.fill();
+    }
+    ctx.fillStyle = ov.color || '#ffffff';
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 10 * s;
+    ctx.fillText(clean, x, y);
+    ctx.restore();
+  }
+}
+
+function drawWatermark(
+  ctx: CanvasRenderingContext2D,
+  settings: ProjectSettings,
+  layout: LayoutMetrics,
+  img: HTMLImageElement | null | undefined
+): void {
+  if (!settings.watermark.enabled || !img) return;
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!nw || !nh) return;
+  const targetW = layout.minDim * (settings.watermark.size / 100);
+  const targetH = targetW * (nh / nw);
+  const margin = 30 * layout.s;
+
+  let x = margin;
+  let y = margin;
+  if (settings.watermark.corner === 'top-right') {
+    x = layout.width - targetW - margin;
+  } else if (settings.watermark.corner === 'bottom-left') {
+    y = layout.height - targetH - margin;
+  } else if (settings.watermark.corner === 'bottom-right') {
+    x = layout.width - targetW - margin;
+    y = layout.height - targetH - margin;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, settings.watermark.opacity / 100));
+  ctx.drawImage(img, x, y, targetW, targetH);
+  ctx.restore();
+}
+
+function drawIntroCard(
+  ctx: CanvasRenderingContext2D,
+  settings: ProjectSettings,
+  layout: LayoutMetrics,
+  progress: number,
+  accentA: string,
+  accentB: string
+): void {
+  const s = layout.s;
+  const cx = layout.width / 2;
+  const cy = layout.height / 2;
+  const fadeIn = Math.min(1, progress / 0.25);
+  const fadeOut = progress > 0.78 ? Math.max(0, 1 - (progress - 0.78) / 0.22) : 1;
+  const alpha = fadeIn * fadeOut;
+  const scale = 0.92 + Math.min(1, progress / 0.6) * 0.08;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+
+  const lineW = 280 * s * Math.min(1, progress / 0.4);
+  ctx.fillStyle = accentB;
+  ctx.fillRect(-lineW / 2, -96 * s, lineW, 4 * s);
+
+  const title = settings.intro.title.trim() || settings.brandTitle;
+  let fontSize = (layout.isLandscape ? 82 : 92) * s;
+  ctx.font = `italic 700 ${Math.round(fontSize)}px Fraunces, Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const m = ctx.measureText(title);
+  if (m.width > layout.width * 0.84) {
+    fontSize = Math.max(24, fontSize * ((layout.width * 0.84) / m.width));
+    ctx.font = `italic 700 ${Math.round(fontSize)}px Fraunces, Georgia, serif`;
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 34 * s;
+  ctx.fillText(title, 0, -10 * s);
+
+  if (settings.intro.subtitle.trim()) {
+    ctx.shadowBlur = 0;
+    ctx.font = `500 ${Math.round(30 * s)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+    ctx.fillText(settings.intro.subtitle.trim(), 0, 74 * s);
+  }
+  ctx.restore();
+}
+
+function drawOutroCard(
+  ctx: CanvasRenderingContext2D,
+  settings: ProjectSettings,
+  layout: LayoutMetrics,
+  t: number,
+  alpha: number,
+  accentA: string,
+  accentB: string
+): void {
+  const a = Math.max(0, Math.min(1, alpha));
+  if (a <= 0.01) return;
+  const s = layout.s;
+  const cx = layout.width / 2;
+  const cy = layout.height / 2;
+  const pad = 48 * s;
+
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.strokeStyle = accentA;
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 32 * s;
+  ctx.lineWidth = 5 * s;
+  drawRoundedRect(ctx, pad, pad, layout.width - pad * 2, layout.height - pad * 2, 42 * s);
+  ctx.stroke();
+
+  ctx.strokeStyle = accentB;
+  ctx.shadowColor = accentB;
+  ctx.shadowBlur = 18 * s;
+  ctx.lineWidth = 2.5 * s;
+  drawRoundedRect(ctx, pad + 12 * s, pad + 12 * s, layout.width - (pad + 12 * s) * 2, layout.height - (pad + 12 * s) * 2, 32 * s);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowBlur = 0;
+  ctx.font = `600 ${Math.round(28 * s)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+  ctx.fillText('EDITADO POR', cx, cy - 130 * s);
+
+  const author = settings.outroAuthor.trim() || 'Fernando Dark';
+  let fontSize = (layout.isLandscape ? 88 : 102) * s;
+  ctx.font = `italic 700 ${Math.round(fontSize)}px Fraunces, Georgia, serif`;
+  const m = ctx.measureText(author);
+  if (m.width > layout.width * 0.82) {
+    fontSize = Math.max(28, fontSize * ((layout.width * 0.82) / m.width));
+    ctx.font = `italic 700 ${Math.round(fontSize)}px Fraunces, Georgia, serif`;
+  }
+  const pulse = 0.86 + Math.sin(t * 5) * 0.14;
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = accentA;
+  ctx.shadowBlur = 42 * s * pulse;
+  ctx.fillText(author, cx, cy);
+
+  ctx.shadowBlur = 0;
+  const lineW = 300 * s;
+  const grad = ctx.createLinearGradient(cx - lineW / 2, 0, cx + lineW / 2, 0);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(0.5, accentB);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - lineW / 2, cy + 96 * s, lineW, 4 * s);
+
+  ctx.font = `600 ${Math.round(28 * s)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.9)';
+  ctx.fillText(settings.brandTitle.trim() || 'UrsinhO_ArTs-', cx, cy + 150 * s);
+
+  ctx.font = `500 ${Math.round(20 * s)}px 'JetBrains Mono', monospace`;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
+  ctx.fillText(`© ${DEV_YEAR}`, cx, cy + 198 * s);
+  ctx.restore();
+}
+
+// Per-slide transition overlay (applies when photo.adjustments.transitionIn !== 'auto')
+function applyCustomTransitionOverlay(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics
+): void {
+  if (!slideState.inTransition) return;
+  const toPhoto = photos[slideState.toIndex];
+  const tr = toPhoto?.adjustments.transitionIn ?? 'auto';
+  if (tr === 'auto') return;
+
+  const p = slideState.easedProgress;
+  if (tr === 'flash') {
+    const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.88;
+    ctx.fillStyle = `rgba(255,255,255,${a})`;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+  } else if (tr === 'fade') {
+    const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.55;
+    ctx.fillStyle = `rgba(8,10,16,${a})`;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+  } else if (tr === 'slide' && toPhoto) {
+    const offset = (1 - p) * layout.width;
+    ctx.save();
+    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.35;
+    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height, 1.05);
+    ctx.restore();
+  } else if (tr === 'zoom' && toPhoto) {
+    const scale = 1.35 - p * 0.35;
+    ctx.save();
+    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.45;
+    ctx.translate(layout.width / 2, layout.height / 2);
+    ctx.scale(scale, scale);
+    ctx.translate(-layout.width / 2, -layout.height / 2);
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  } else if (tr === 'spin' && toPhoto) {
+    ctx.save();
+    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.45;
+    ctx.translate(layout.width / 2, layout.height / 2);
+    ctx.rotate((1 - p) * 0.45);
+    ctx.translate(-layout.width / 2, -layout.height / 2);
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  }
+}
+
+// ==================== MASTER FRAME RENDERER ====================
+
+export function renderFrameAtTime(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  t: number,
+  photos: PhotoItem[],
+  settings: ProjectSettings,
+  assets: RenderAssets = {}
+): SlideState {
+  const palette = PALETTES[settings.palette];
+  const layout = getLayoutMetrics(width, height, settings);
+  const { outroStart } = buildTimelineSegments(photos, settings);
+  const slideState = getSlideState(t, photos, settings);
+  const kbAmount = getKenBurnsAmount(settings);
+
+  const effectSet = new Set(settings.effects);
+  if (settings.showParticles) effectSet.add('particles');
+  if (settings.showGhosts) effectSet.add('ghosts');
+
+  drawBackground(ctx, width, height, settings, assets);
+  drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'back');
+
+  const energy = sampleAudioEnergy(assets.audioTrack ?? null, settings.audio, t);
+  if (energy > 0 && settings.audio.visualizer === 'pulse') {
+    drawAudioVisualizer(ctx, 'pulse', energy, width, height, t, palette.accentA, palette.accentB);
+  }
+
+  if (slideState.isIntro) {
+    drawIntroCard(ctx, settings, layout, slideState.introProgress, palette.accentA, palette.accentB);
+    drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
+    return slideState;
+  }
+
+  if (slideState.isOutro) {
+    drawOutroCard(ctx, settings, layout, t, slideState.outroAlpha, palette.accentA, palette.accentB);
+    drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
+    return slideState;
+  }
+
+  if (settings.showBrandTitle) {
+    drawBrandTitle(ctx, settings.brandTitle, layout, palette.accentA);
+  }
+
+  if (photos.length > 0) {
+    switch (settings.visualStyle) {
+      case 'mosaic':
+        drawMosaicStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+        break;
+      case 'polaroid':
+        drawPolaroidStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
+        break;
+      case 'filmstrip':
+        drawFilmStripStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentB);
+        break;
+      case 'zoomflash':
+        drawZoomFlashStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+        break;
+      case 'blurred':
+        drawBlurredBackdropStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB);
+        break;
+      case 'cube3d':
+        drawCube3DStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+        break;
+      case 'magazine':
+        drawMagazineStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA);
+        break;
+      case 'glitch':
+        drawGlitchStyle(ctx, photos, slideState, layout, t, kbAmount, palette.accentA, palette.accentB);
+        break;
+      case 'split':
+        drawSplitStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+        break;
+      case 'carousel':
+      default:
+        drawCarouselStyle(ctx, photos, slideState, layout, kbAmount, palette.accentA, palette.accentB);
+        break;
+    }
+
+    applyCustomTransitionOverlay(ctx, photos, slideState, layout);
+
+    if (settings.showCaptions) {
+      const current = photos[slideState.currentPhotoIndex];
+      const timeUntilOutro = outroStart - t;
+      const fadeOut =
+        settings.showOutro && timeUntilOutro < CAPTION_FADE_OUT
+          ? Math.max(0, timeUntilOutro / CAPTION_FADE_OUT)
+          : 1;
+      if (current?.caption) {
+        drawCaption(ctx, current.caption, layout, settings, slideState, fadeOut);
+      }
+    }
+  }
+
+  if (settings.showProjectBadge) {
+    drawNeonProjectBadge(ctx, settings.projectName || settings.brandTitle, layout, t, palette.accentA, palette.accentB);
+  }
+
+  drawFreeOverlays(ctx, settings, layout);
+  drawWatermark(ctx, settings, layout, assets.watermarkImage);
+
+  if (energy > 0 && settings.audio.visualizer === 'bars') {
+    drawAudioVisualizer(ctx, 'bars', energy, width, height, t, palette.accentA, palette.accentB);
+  }
+
+  drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
+
+  // Subtle depth vignette
+  const vignette = ctx.createRadialGradient(
+    width / 2,
+    height / 2,
+    Math.min(width, height) * 0.34,
+    width / 2,
+    height / 2,
+    Math.max(width, height) * 0.72
+  );
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.34)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, width, height);
+
+  return slideState;
+}

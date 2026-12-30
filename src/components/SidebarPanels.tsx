@@ -1,0 +1,1109 @@
+import React, { useRef } from 'react';
+import {
+  Copy,
+  FlipHorizontal,
+  Music,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type {
+  AudioVisualizerStyle,
+  CaptionAnimation,
+  CaptionFont,
+  CaptionPosition,
+  CaptionSize,
+  EffectId,
+  KenBurnsIntensity,
+  LoadedAudioTrack,
+  PhotoAdjustments,
+  PhotoItem,
+  ProjectSettings,
+  TextOverlayItem,
+  TransitionType,
+  VisualStyle,
+  WatermarkCorner,
+} from '../types/editor';
+import { DEFAULT_PHOTO_ADJUSTMENTS } from '../types/editor';
+import {
+  ASPECT_RATIO_OPTIONS,
+  DURATION_PRESETS,
+  EFFECT_OPTIONS,
+  PALETTES,
+  PHOTO_FILTERS,
+  QUICK_EMOJIS,
+  STYLE_OPTIONS,
+  TRANSITION_OPTIONS,
+  TRANSITION_TYPE_OPTIONS,
+} from '../lib/palettes';
+import { getBaseHoldTime } from '../lib/timeline';
+
+export type SidebarTab = 'estilo' | 'foto' | 'texto' | 'efeitos' | 'audio';
+
+interface SidebarPanelsProps {
+  tab: SidebarTab;
+  settings: ProjectSettings;
+  onSettingsChange: (patch: Partial<ProjectSettings>) => void;
+  selectedPhoto: PhotoItem | undefined;
+  selectedIndex: number;
+  photoCount: number;
+  onUpdatePhotoCaption: (index: number, caption: string) => void;
+  onUpdatePhotoDuration: (index: number, duration: number | undefined) => void;
+  onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
+  onDuplicatePhoto: (index: number) => void;
+  onUploadBgImage: (file: File) => void;
+  onUploadWatermark: (file: File) => void;
+  audioTrack: LoadedAudioTrack | null;
+  onUploadAudio: (file: File) => void;
+  onRemoveAudio: () => void;
+  onSyncPhotosToAudio: () => void;
+  selectedOverlayId: string | null;
+  onSelectOverlayId: (id: string | null) => void;
+}
+
+export function SidebarPanels({
+  tab,
+  settings,
+  onSettingsChange,
+  selectedPhoto,
+  selectedIndex,
+  photoCount,
+  onUpdatePhotoCaption,
+  onUpdatePhotoDuration,
+  onUpdatePhotoAdjustments,
+  onDuplicatePhoto,
+  onUploadBgImage,
+  onUploadWatermark,
+  audioTrack,
+  onUploadAudio,
+  onRemoveAudio,
+  onSyncPhotosToAudio,
+  selectedOverlayId,
+  onSelectOverlayId,
+}: SidebarPanelsProps) {
+  const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleEffect = (id: EffectId) => {
+    const exists = settings.effects.includes(id);
+    const nextEffects = exists
+      ? settings.effects.filter((e) => e !== id)
+      : [...settings.effects, id];
+    const patch: Partial<ProjectSettings> = { effects: nextEffects };
+    if (id === 'particles') patch.showParticles = !exists;
+    if (id === 'ghosts') patch.showGhosts = !exists;
+    onSettingsChange(patch);
+  };
+
+  const addOverlay = (text = 'Novo texto') => {
+    const id = `ov-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const next: TextOverlayItem = {
+      id,
+      text,
+      x: 0.5,
+      y: 0.25,
+      size: text.length <= 2 ? 72 : 42,
+      color: '#ffffff',
+      bgColor: '',
+      font: 'display',
+    };
+    onSettingsChange({ overlays: [...settings.overlays, next] });
+    onSelectOverlayId(id);
+  };
+
+  const updateOverlay = (id: string, patch: Partial<TextOverlayItem>) => {
+    onSettingsChange({
+      overlays: settings.overlays.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+    });
+  };
+
+  const removeOverlay = (id: string) => {
+    onSettingsChange({ overlays: settings.overlays.filter((o) => o.id !== id) });
+    if (selectedOverlayId === id) onSelectOverlayId(null);
+  };
+
+  if (tab === 'estilo') {
+    return (
+      <div className="divide-y divide-[#1C212D]">
+        <section className="space-y-2.5 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Estilo visual ({STYLE_OPTIONS.length})</h2>
+          <div className="space-y-1">
+            {STYLE_OPTIONS.map((style) => {
+              const active = settings.visualStyle === style.id;
+              return (
+                <button
+                  key={style.id}
+                  onClick={() => onSettingsChange({ visualStyle: style.id as VisualStyle })}
+                  title={style.description}
+                  className={`w-full rounded-lg px-3 py-2 text-left transition-colors ${
+                    active ? 'bg-[#1E2536] text-white' : 'text-[#9DA7B8] hover:bg-[#171B26] hover:text-[#D8DEE9]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium">{style.name}</span>
+                    {active && <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" aria-hidden="true" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="space-y-3.5 p-4">
+          <div>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Formato</h2>
+            <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {ASPECT_RATIO_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => onSettingsChange({ aspectRatio: opt.id })}
+                  title={opt.hint}
+                  className={`rounded-md py-1.5 font-mono text-xs tabular-nums transition-colors ${
+                    settings.aspectRatio === opt.id ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Paleta de cores</h2>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              {Object.values(PALETTES).map((pal) => (
+                <button
+                  key={pal.id}
+                  onClick={() => onSettingsChange({ palette: pal.id })}
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                    settings.palette === pal.id
+                      ? 'border-cyan-400/60 bg-[#1B2231] text-white'
+                      : 'border-[#232836] bg-[#141822] text-[#9DA7B8] hover:text-white'
+                  }`}
+                >
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: pal.swatch }} aria-hidden="true" />
+                  <span className="truncate">{pal.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-3 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Fundo do vídeo</h2>
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {(
+              [
+                ['palette', 'Paleta'],
+                ['solid', 'Cor'],
+                ['gradient', 'Degradê'],
+                ['image', 'Imagem'],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                onClick={() => onSettingsChange({ background: { ...settings.background, mode } })}
+                className={`rounded-md py-1.5 text-[11px] font-medium transition-colors ${
+                  settings.background.mode === mode ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {settings.background.mode === 'solid' && (
+            <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+              <span>Cor sólida</span>
+              <input
+                type="color"
+                value={settings.background.solidColor}
+                onChange={(e) =>
+                  onSettingsChange({ background: { ...settings.background, solidColor: e.target.value } })
+                }
+                className="h-7 w-12 cursor-pointer rounded border border-[#2C3446] bg-transparent"
+              />
+            </label>
+          )}
+
+          {settings.background.mode === 'gradient' && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                <span>Topo</span>
+                <input
+                  type="color"
+                  value={settings.background.gradientStart}
+                  onChange={(e) =>
+                    onSettingsChange({ background: { ...settings.background, gradientStart: e.target.value } })
+                  }
+                  className="h-6 w-8 cursor-pointer bg-transparent"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                <span>Base</span>
+                <input
+                  type="color"
+                  value={settings.background.gradientEnd}
+                  onChange={(e) =>
+                    onSettingsChange({ background: { ...settings.background, gradientEnd: e.target.value } })
+                  }
+                  className="h-6 w-8 cursor-pointer bg-transparent"
+                />
+              </label>
+            </div>
+          )}
+
+          {settings.background.mode === 'image' && (
+            <div>
+              <input
+                ref={bgInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) onUploadBgImage(f);
+                }}
+              />
+              <button
+                onClick={() => bgInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#2C3446] bg-[#141822] py-2 text-xs text-[#C6CEDB] hover:border-cyan-400"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {settings.background.imageUrl ? 'Trocar imagem de fundo' : 'Escolher imagem de fundo'}
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-3.5 p-4">
+          <div>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Transição padrão</h2>
+            <div className="mt-2 grid grid-cols-4 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {TRANSITION_OPTIONS.map((sec) => (
+                <button
+                  key={sec}
+                  onClick={() => onSettingsChange({ transitionTime: sec })}
+                  className={`rounded-md py-1.5 font-mono text-xs tabular-nums transition-colors ${
+                    settings.transitionTime === sec ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Duração padrão</h2>
+            <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {(Object.keys(DURATION_PRESETS) as (keyof typeof DURATION_PRESETS)[]).map((mode) => (
+                <button
+                  key={mode}
+                  onClick={() => onSettingsChange({ durationMode: mode })}
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                    settings.durationMode === mode ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  {DURATION_PRESETS[mode].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Zoom Ken Burns</h2>
+            <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {(
+                [
+                  ['off', 'Off'],
+                  ['soft', 'Suave'],
+                  ['strong', 'Forte'],
+                ] as [KenBurnsIntensity, string][]
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  onClick={() => onSettingsChange({ kenBurns: val })}
+                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                    settings.kenBurns === val ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (tab === 'foto') {
+    if (!selectedPhoto) {
+      return (
+        <div className="p-6 text-center text-xs text-[#8B95A7]">
+          Selecione ou importe uma foto na timeline para ajustar filtros, brilho, recorte e transição.
+        </div>
+      );
+    }
+
+    const adj = selectedPhoto.adjustments;
+    const baseHold = getBaseHoldTime(settings);
+
+    return (
+      <div className="divide-y divide-[#1C212D]">
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-mono text-xs font-semibold tabular-nums text-white">
+              Foto {selectedIndex + 1} / {photoCount}
+            </h2>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => onDuplicatePhoto(selectedIndex)}
+                title="Duplicar foto"
+                className="inline-flex items-center gap-1 rounded-md bg-[#171B26] px-2 py-1 text-[11px] text-[#C6CEDB] hover:bg-[#22293A]"
+              >
+                <Copy className="h-3 w-3" />
+                Duplicar
+              </button>
+              <button
+                onClick={() => onUpdatePhotoAdjustments(selectedIndex, { ...DEFAULT_PHOTO_ADJUSTMENTS })}
+                title="Resetar ajustes"
+                className="rounded-md bg-[#171B26] p-1.5 text-[#8B95A7] hover:bg-[#22293A] hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-[#8B95A7]">Legenda</label>
+            <textarea
+              rows={2}
+              maxLength={120}
+              value={selectedPhoto.caption}
+              onChange={(e) => onUpdatePhotoCaption(selectedIndex, e.target.value)}
+              placeholder="Escreva a legenda desta foto..."
+              className="w-full resize-none rounded-lg border border-[#252B3A] bg-[#0B0D12] px-3 py-2 text-xs text-white placeholder-[#555E70] outline-none focus:border-cyan-400"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs text-[#8B95A7]">Duração</label>
+              <select
+                value={selectedPhoto.durationOverride ?? 'default'}
+                onChange={(e) =>
+                  onUpdatePhotoDuration(
+                    selectedIndex,
+                    e.target.value === 'default' ? undefined : parseFloat(e.target.value)
+                  )
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 font-mono text-xs text-white outline-none focus:border-cyan-400"
+              >
+                <option value="default">Padrão ({baseHold}s)</option>
+                {[1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0].map((s) => (
+                  <option key={s} value={s}>
+                    {s.toFixed(1)}s
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-[#8B95A7]">Transição entrada</label>
+              <select
+                value={adj.transitionIn}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { transitionIn: e.target.value as TransitionType })
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+              >
+                {TRANSITION_TYPE_OPTIONS.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-2.5 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Filtros prontos</h2>
+          <div className="grid grid-cols-3 gap-1.5">
+            {PHOTO_FILTERS.map((f) => (
+              <button
+                key={f.id}
+                onClick={() => onUpdatePhotoAdjustments(selectedIndex, { filter: f.id })}
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  adj.filter === f.id ? 'bg-[#22293A] text-white' : 'bg-[#141822] text-[#8B95A7] hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="space-y-3 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Ajustes finos</h2>
+          {(
+            [
+              ['brightness', 'Brilho', 50, 160],
+              ['contrast', 'Contraste', 50, 160],
+              ['saturation', 'Saturação', 0, 200],
+            ] as const
+          ).map(([key, label, min, max]) => (
+            <div key={key} className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">{label}</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">{adj[key]}%</span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={min}
+                max={max}
+                value={adj[key]}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, { [key]: parseInt(e.target.value, 10) })
+                }
+              />
+            </div>
+          ))}
+        </section>
+
+        <section className="space-y-3 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Enquadramento e orientação</h2>
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            <button
+              onClick={() => onUpdatePhotoAdjustments(selectedIndex, { fitMode: 'cover' })}
+              className={`rounded-md py-1.5 text-xs font-medium ${
+                adj.fitMode === 'cover' ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+              }`}
+            >
+              Preencher
+            </button>
+            <button
+              onClick={() => onUpdatePhotoAdjustments(selectedIndex, { fitMode: 'blur-bg' })}
+              className={`rounded-md py-1.5 text-xs font-medium ${
+                adj.fitMode === 'blur-bg' ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+              }`}
+            >
+              Fundo blur
+            </button>
+          </div>
+
+          {adj.fitMode === 'cover' && (
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {(
+                [
+                  ['top', 'Topo'],
+                  ['center', 'Centro'],
+                  ['bottom', 'Base'],
+                ] as const
+              ).map(([fp, label]) => (
+                <button
+                  key={fp}
+                  onClick={() => onUpdatePhotoAdjustments(selectedIndex, { focalPoint: fp })}
+                  className={`rounded-md py-1 text-xs ${
+                    adj.focalPoint === fp ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() =>
+                onUpdatePhotoAdjustments(selectedIndex, {
+                  rotation: ((adj.rotation + 90) % 360) as 0 | 90 | 180 | 270,
+                })
+              }
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#252B3A] bg-[#141822] py-2 text-xs text-[#C6CEDB] hover:border-cyan-400"
+            >
+              <RotateCw className="h-3.5 w-3.5" />
+              Girar ({adj.rotation}°)
+            </button>
+            <button
+              onClick={() => onUpdatePhotoAdjustments(selectedIndex, { flipH: !adj.flipH })}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs ${
+                adj.flipH
+                  ? 'border-cyan-400/60 bg-[#1B2231] text-white'
+                  : 'border-[#252B3A] bg-[#141822] text-[#C6CEDB]'
+              }`}
+            >
+              <FlipHorizontal className="h-3.5 w-3.5" />
+              Espelhar
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (tab === 'texto') {
+    const cs = settings.captionStyle;
+    return (
+      <div className="divide-y divide-[#1C212D]">
+        <section className="space-y-2.5 p-4">
+          <h2 className="text-xs font-semibold text-[#9DA7B8]">Identidade do vídeo</h2>
+          <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+            <span>Título superior</span>
+            <input
+              type="checkbox"
+              checked={settings.showBrandTitle}
+              onChange={(e) => onSettingsChange({ showBrandTitle: e.target.checked })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </label>
+          <input
+            type="text"
+            maxLength={32}
+            value={settings.brandTitle}
+            onChange={(e) => onSettingsChange({ brandTitle: e.target.value })}
+            placeholder="Título superior"
+            className="w-full rounded-lg border border-[#252B3A] bg-[#0B0D12] px-3 py-1.5 font-display text-sm italic text-white outline-none focus:border-cyan-400"
+          />
+
+          <label className="flex items-center justify-between pt-1 text-xs text-[#C6CEDB]">
+            <span>Assinatura neon inferior</span>
+            <input
+              type="checkbox"
+              checked={settings.showProjectBadge}
+              onChange={(e) => onSettingsChange({ showProjectBadge: e.target.checked })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </label>
+          <input
+            type="text"
+            maxLength={32}
+            value={settings.projectName}
+            onChange={(e) => onSettingsChange({ projectName: e.target.value })}
+            placeholder="Assinatura inferior"
+            className="w-full rounded-lg border border-[#252B3A] bg-[#0B0D12] px-3 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+          />
+        </section>
+
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Estilo das legendas</h2>
+            <input
+              type="checkbox"
+              checked={settings.showCaptions}
+              onChange={(e) => onSettingsChange({ showCaptions: e.target.checked })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {(
+              [
+                ['sans', 'Sans'],
+                ['display', 'Serif'],
+                ['mono', 'Mono'],
+              ] as [CaptionFont, string][]
+            ).map(([f, label]) => (
+              <button
+                key={f}
+                onClick={() => onSettingsChange({ captionStyle: { ...cs, font: f } })}
+                className={`rounded-md py-1 text-xs ${
+                  cs.font === f ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {(
+              [
+                ['sm', 'Peq.'],
+                ['md', 'Méd.'],
+                ['lg', 'Grande'],
+              ] as [CaptionSize, string][]
+            ).map(([sz, label]) => (
+              <button
+                key={sz}
+                onClick={() => onSettingsChange({ captionStyle: { ...cs, size: sz } })}
+                className={`rounded-md py-1 text-xs ${
+                  cs.size === sz ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {(
+              [
+                ['top', 'Topo'],
+                ['center', 'Centro'],
+                ['bottom', 'Base'],
+              ] as [CaptionPosition, string][]
+            ).map(([pos, label]) => (
+              <button
+                key={pos}
+                onClick={() => onSettingsChange({ captionStyle: { ...cs, position: pos } })}
+                className={`rounded-md py-1 text-xs ${
+                  cs.position === pos ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={cs.animation}
+              onChange={(e) =>
+                onSettingsChange({ captionStyle: { ...cs, animation: e.target.value as CaptionAnimation } })
+              }
+              className="rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 text-xs text-white outline-none"
+            >
+              <option value="none">Sem animação</option>
+              <option value="fade">Fade suave</option>
+              <option value="slide">Deslizar</option>
+              <option value="typewriter">Máquina de escrever</option>
+            </select>
+            <div className="flex items-center justify-end gap-2">
+              <input
+                type="color"
+                title="Cor do texto"
+                value={cs.color}
+                onChange={(e) => onSettingsChange({ captionStyle: { ...cs, color: e.target.value } })}
+                className="h-7 w-9 cursor-pointer bg-transparent"
+              />
+              <input
+                type="color"
+                title="Cor de fundo"
+                value={cs.bgColor}
+                onChange={(e) => onSettingsChange({ captionStyle: { ...cs, bgColor: e.target.value } })}
+                className="h-7 w-9 cursor-pointer bg-transparent"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Intro e Outro</h2>
+          </div>
+          <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+            <span>Cartão de abertura (Intro)</span>
+            <input
+              type="checkbox"
+              checked={settings.intro.enabled}
+              onChange={(e) => onSettingsChange({ intro: { ...settings.intro, enabled: e.target.checked } })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </label>
+          {settings.intro.enabled && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                maxLength={32}
+                value={settings.intro.title}
+                onChange={(e) => onSettingsChange({ intro: { ...settings.intro, title: e.target.value } })}
+                placeholder="Título de abertura"
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white"
+              />
+              <input
+                type="text"
+                maxLength={48}
+                value={settings.intro.subtitle}
+                onChange={(e) => onSettingsChange({ intro: { ...settings.intro, subtitle: e.target.value } })}
+                placeholder="Subtítulo"
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
+          )}
+
+          <label className="flex items-center justify-between pt-1 text-xs text-[#C6CEDB]">
+            <span>Cartão final (Outro)</span>
+            <input
+              type="checkbox"
+              checked={settings.showOutro}
+              onChange={(e) => onSettingsChange({ showOutro: e.target.checked })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </label>
+          {settings.showOutro && (
+            <input
+              type="text"
+              maxLength={28}
+              value={settings.outroAuthor}
+              onChange={(e) => onSettingsChange({ outroAuthor: e.target.value })}
+              placeholder="Crédito final"
+              className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white"
+            />
+          )}
+        </section>
+
+        <section className="space-y-2.5 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Textos / emojis livres</h2>
+            <button
+              onClick={() => addOverlay('Novo texto')}
+              className="inline-flex items-center gap-1 rounded-md bg-[#1A202E] px-2 py-1 text-[11px] text-white hover:bg-[#242C3F]"
+            >
+              <Plus className="h-3 w-3" />
+              Texto
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {QUICK_EMOJIS.map((em) => (
+              <button
+                key={em}
+                onClick={() => addOverlay(em)}
+                className="flex h-7 w-7 items-center justify-center rounded-md bg-[#141822] text-sm hover:bg-[#22293A]"
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+
+          {settings.overlays.length > 0 && (
+            <div className="space-y-2 pt-1">
+              {settings.overlays.map((ov) => (
+                <div
+                  key={ov.id}
+                  onClick={() => onSelectOverlayId(ov.id)}
+                  className={`space-y-1.5 rounded-lg border p-2 ${
+                    selectedOverlayId === ov.id
+                      ? 'border-cyan-400/60 bg-[#182030]'
+                      : 'border-[#232836] bg-[#141822]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={ov.text}
+                      onChange={(e) => updateOverlay(ov.id, { text: e.target.value })}
+                      className="min-w-0 flex-1 rounded bg-[#0B0D12] px-2 py-1 text-xs text-white outline-none"
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeOverlay(ov.id);
+                      }}
+                      className="rounded p-1 text-[#8B95A7] hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={18}
+                      max={110}
+                      value={ov.size}
+                      onChange={(e) => updateOverlay(ov.id, { size: parseInt(e.target.value, 10) })}
+                      className="studio-slider flex-1"
+                    />
+                    <input
+                      type="color"
+                      value={ov.color}
+                      onChange={(e) => updateOverlay(ov.id, { color: e.target.value })}
+                      className="h-5 w-7 cursor-pointer bg-transparent"
+                    />
+                  </div>
+                </div>
+              ))}
+              <p className="text-[11px] text-[#788296]">Arraste os textos/emojis direto no preview.</p>
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-2.5 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Marca d'água / Logo PNG</h2>
+            <input
+              type="checkbox"
+              checked={settings.watermark.enabled}
+              onChange={(e) => onSettingsChange({ watermark: { ...settings.watermark, enabled: e.target.checked } })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </div>
+          <input
+            ref={logoInputRef}
+            type="file"
+            accept="image/png,image/webp,image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) onUploadWatermark(f);
+            }}
+          />
+          <button
+            onClick={() => logoInputRef.current?.click()}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#2C3446] bg-[#141822] py-2 text-xs text-[#C6CEDB] hover:border-cyan-400"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            {settings.watermark.imageUrl ? 'Trocar logo PNG' : 'Carregar logo PNG'}
+          </button>
+
+          {settings.watermark.enabled && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
+                {(
+                  [
+                    ['top-left', 'Sup. Esq.'],
+                    ['top-right', 'Sup. Dir.'],
+                    ['bottom-left', 'Inf. Esq.'],
+                    ['bottom-right', 'Inf. Dir.'],
+                  ] as [WatermarkCorner, string][]
+                ).map(([c, label]) => (
+                  <button
+                    key={c}
+                    onClick={() => onSettingsChange({ watermark: { ...settings.watermark, corner: c } })}
+                    className={`rounded-md py-1 text-[11px] ${
+                      settings.watermark.corner === c ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 text-xs text-[#8B95A7]">
+                <span className="w-16">Opacidade</span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  value={settings.watermark.opacity}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      watermark: { ...settings.watermark, opacity: parseInt(e.target.value, 10) },
+                    })
+                  }
+                  className="studio-slider flex-1"
+                />
+                <span className="w-9 text-right font-mono tabular-nums">{settings.watermark.opacity}%</span>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  if (tab === 'efeitos') {
+    return (
+      <div className="space-y-2 p-4">
+        <h2 className="mb-3 text-xs font-semibold text-[#9DA7B8]">Atmosfera e sobreposições</h2>
+        {EFFECT_OPTIONS.map((eff) => {
+          const checked =
+            settings.effects.includes(eff.id) ||
+            (eff.id === 'particles' && settings.showParticles) ||
+            (eff.id === 'ghosts' && settings.showGhosts);
+          return (
+            <label
+              key={eff.id}
+              className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-xs transition-colors ${
+                checked
+                  ? 'border-cyan-400/50 bg-[#182030] text-white'
+                  : 'border-[#202634] bg-[#131722] text-[#A8B1C2] hover:border-[#323B52]'
+              }`}
+            >
+              <span>{eff.label}</span>
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => toggleEffect(eff.id)}
+                className="h-4 w-4 accent-cyan-400"
+              />
+            </label>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // Audio tab
+  const aud = settings.audio;
+  return (
+    <div className="space-y-4 p-4">
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*,.mp3,.wav,.m4a,.ogg"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) onUploadAudio(f);
+        }}
+      />
+
+      <div>
+        <h2 className="text-xs font-semibold text-[#9DA7B8]">Trilha sonora</h2>
+        <button
+          onClick={() => audioInputRef.current?.click()}
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#2C3446] bg-[#141822] px-3 py-3 text-xs font-medium text-[#D8DEE9] hover:border-cyan-400"
+        >
+          <Music className="h-4 w-4 text-cyan-400" />
+          {audioTrack ? 'Trocar música (MP3/WAV/M4A)' : 'Importar música (MP3/WAV/M4A)'}
+        </button>
+      </div>
+
+      {audioTrack && (
+        <div className="space-y-4 rounded-xl border border-[#232938] bg-[#141822] p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-white">{audioTrack.name}</p>
+              <p className="font-mono text-[11px] tabular-nums text-[#8B95A7]">
+                {audioTrack.duration.toFixed(1)}s
+              </p>
+            </div>
+            <button
+              onClick={onRemoveAudio}
+              title="Remover música"
+              className="rounded p-1 text-[#8B95A7] hover:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Volume */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => onSettingsChange({ audio: { ...aud, muted: !aud.muted } })}
+              className="rounded p-1 text-[#C6CEDB] hover:bg-[#22293A]"
+            >
+              {aud.muted ? <VolumeX className="h-4 w-4 text-rose-400" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={aud.volume}
+              onChange={(e) => onSettingsChange({ audio: { ...aud, volume: parseInt(e.target.value, 10) } })}
+              className="studio-slider flex-1"
+            />
+            <span className="w-9 text-right font-mono text-xs tabular-nums text-[#9DA7B8]">{aud.volume}%</span>
+          </div>
+
+          {/* Trim */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] text-[#8B95A7]">Início (s)</label>
+              <input
+                type="number"
+                min={0}
+                max={Math.max(0, Math.floor(audioTrack.duration - 1))}
+                step={0.5}
+                value={aud.trimStart}
+                onChange={(e) =>
+                  onSettingsChange({ audio: { ...aud, trimStart: Math.max(0, parseFloat(e.target.value) || 0) } })
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1 font-mono text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[#8B95A7]">Fim (0 = total)</label>
+              <input
+                type="number"
+                min={0}
+                max={Math.ceil(audioTrack.duration)}
+                step={0.5}
+                value={aud.trimEnd}
+                onChange={(e) =>
+                  onSettingsChange({ audio: { ...aud, trimEnd: Math.max(0, parseFloat(e.target.value) || 0) } })
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1 font-mono text-xs text-white"
+              />
+            </div>
+          </div>
+
+          {/* Fades */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[11px] text-[#8B95A7]">Fade-in (s)</label>
+              <input
+                type="number"
+                min={0}
+                max={5}
+                step={0.2}
+                value={aud.fadeIn}
+                onChange={(e) =>
+                  onSettingsChange({ audio: { ...aud, fadeIn: Math.max(0, parseFloat(e.target.value) || 0) } })
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1 font-mono text-xs text-white"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] text-[#8B95A7]">Fade-out (s)</label>
+              <input
+                type="number"
+                min={0}
+                max={5}
+                step={0.2}
+                value={aud.fadeOut}
+                onChange={(e) =>
+                  onSettingsChange({ audio: { ...aud, fadeOut: Math.max(0, parseFloat(e.target.value) || 0) } })
+                }
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1 font-mono text-xs text-white"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+            <span>Repetir em loop</span>
+            <input
+              type="checkbox"
+              checked={aud.loop}
+              onChange={(e) => onSettingsChange({ audio: { ...aud, loop: e.target.checked } })}
+              className="h-4 w-4 accent-cyan-400"
+            />
+          </label>
+
+          <div>
+            <label className="mb-1.5 block text-[11px] text-[#8B95A7]">Visualizador de áudio</label>
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+              {(
+                [
+                  ['none', 'Off'],
+                  ['bars', 'Barras'],
+                  ['pulse', 'Pulso'],
+                ] as [AudioVisualizerStyle, string][]
+              ).map(([vis, label]) => (
+                <button
+                  key={vis}
+                  onClick={() => onSettingsChange({ audio: { ...aud, visualizer: vis } })}
+                  className={`rounded-md py-1 text-xs ${
+                    aud.visualizer === vis ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            onClick={onSyncPhotosToAudio}
+            disabled={photoCount === 0}
+            className="w-full rounded-lg bg-[#22293A] py-2 text-xs font-medium text-white transition-colors hover:bg-[#2C354C] disabled:opacity-45"
+          >
+            Sincronizar fotos com a música
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

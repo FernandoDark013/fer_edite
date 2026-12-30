@@ -1,0 +1,261 @@
+export type VisualStyle =
+  | 'carousel'
+  | 'mosaic'
+  | 'polaroid'
+  | 'filmstrip'
+  | 'zoomflash'
+  | 'blurred'
+  | 'cube3d'
+  | 'magazine'
+  | 'glitch'
+  | 'split';
+
+export type AspectRatio = '9:16' | '1:1' | '16:9';
+
+export type ResolutionPreset = '720p' | '1080p';
+
+export type DurationMode = 'short' | 'medium' | 'long';
+
+export type PaletteId = 'neon' | 'sunset' | 'gold' | 'ocean';
+
+export type ExportFormat = 'mp4' | 'webm';
+
+export type PhotoFilterId =
+  | 'none'
+  | 'cinematic'
+  | 'vintage'
+  | 'bw'
+  | 'vibrant'
+  | 'warm'
+  | 'cool';
+
+export type TransitionType = 'auto' | 'fade' | 'slide' | 'zoom' | 'flash' | 'spin';
+
+export type FitMode = 'cover' | 'blur-bg';
+
+export type FocalPoint = 'top' | 'center' | 'bottom';
+
+export type KenBurnsIntensity = 'off' | 'soft' | 'strong';
+
+export type CaptionFont = 'sans' | 'display' | 'mono';
+
+export type CaptionSize = 'sm' | 'md' | 'lg';
+
+export type CaptionPosition = 'top' | 'center' | 'bottom';
+
+export type CaptionAnimation = 'none' | 'fade' | 'slide' | 'typewriter';
+
+export type EffectId =
+  | 'particles'
+  | 'ghosts'
+  | 'snow'
+  | 'confetti'
+  | 'hearts'
+  | 'rain'
+  | 'sparks'
+  | 'grain'
+  | 'lightleak';
+
+export type BackgroundMode = 'palette' | 'solid' | 'gradient' | 'image';
+
+export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+
+export type AudioVisualizerStyle = 'none' | 'bars' | 'pulse';
+
+export interface PhotoAdjustments {
+  filter: PhotoFilterId;
+  brightness: number; // 50..160 (default 100)
+  contrast: number; // 50..160 (default 100)
+  saturation: number; // 0..200 (default 100)
+  rotation: 0 | 90 | 180 | 270;
+  flipH: boolean;
+  fitMode: FitMode;
+  focalPoint: FocalPoint;
+  transitionIn: TransitionType;
+}
+
+export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
+  filter: 'none',
+  brightness: 100,
+  contrast: 100,
+  saturation: 100,
+  rotation: 0,
+  flipH: false,
+  fitMode: 'cover',
+  focalPoint: 'center',
+  transitionIn: 'auto',
+};
+
+export interface PhotoItem {
+  id: string;
+  name: string;
+  caption: string;
+  thumbUrl: string;
+  imageUrl: string;
+  image: HTMLImageElement;
+  naturalWidth: number;
+  naturalHeight: number;
+  /** Optional per-photo hold duration override in seconds */
+  durationOverride?: number;
+  adjustments: PhotoAdjustments;
+}
+
+export interface TextOverlayItem {
+  id: string;
+  text: string;
+  x: number; // 0..1 normalized
+  y: number; // 0..1 normalized
+  size: number; // 18..96 relative to 1080p minDim
+  color: string;
+  bgColor: string; // empty string = transparent
+  font: CaptionFont;
+}
+
+export interface CaptionStyleSettings {
+  font: CaptionFont;
+  size: CaptionSize;
+  color: string;
+  bgColor: string;
+  position: CaptionPosition;
+  animation: CaptionAnimation;
+}
+
+export interface IntroSettings {
+  enabled: boolean;
+  title: string;
+  subtitle: string;
+  duration: number;
+}
+
+export interface BackgroundSettings {
+  mode: BackgroundMode;
+  solidColor: string;
+  gradientStart: string;
+  gradientEnd: string;
+  imageUrl?: string;
+}
+
+export interface WatermarkSettings {
+  enabled: boolean;
+  imageUrl?: string;
+  corner: WatermarkCorner;
+  size: number; // 6..24 (% of minDim)
+  opacity: number; // 10..100
+}
+
+export interface AudioSettings {
+  enabled: boolean;
+  name: string;
+  volume: number; // 0..100
+  muted: boolean;
+  trimStart: number; // seconds
+  trimEnd: number; // seconds (0 = full duration)
+  fadeIn: number; // seconds
+  fadeOut: number; // seconds
+  loop: boolean;
+  visualizer: AudioVisualizerStyle;
+}
+
+export interface LoadedAudioTrack {
+  name: string;
+  buffer: AudioBuffer;
+  duration: number;
+  /** Normalized RMS energy bins (0..1) for waveform display & beat visualizer */
+  waveform: number[];
+}
+
+export interface ProjectSettings {
+  brandTitle: string;
+  projectName: string;
+  outroAuthor: string;
+  visualStyle: VisualStyle;
+  palette: PaletteId;
+  aspectRatio: AspectRatio;
+  transitionTime: number;
+  durationMode: DurationMode;
+  kenBurns: KenBurnsIntensity;
+  showParticles: boolean;
+  showGhosts: boolean;
+  effects: EffectId[];
+  showBrandTitle: boolean;
+  showProjectBadge: boolean;
+  showCaptions: boolean;
+  captionStyle: CaptionStyleSettings;
+  intro: IntroSettings;
+  showOutro: boolean;
+  outroDuration: number;
+  background: BackgroundSettings;
+  watermark: WatermarkSettings;
+  overlays: TextOverlayItem[];
+  audio: AudioSettings;
+}
+
+export interface TimelineSegment {
+  photoIndex: number;
+  holdStart: number;
+  holdEnd: number;
+  transEnd: number;
+  holdDuration: number;
+}
+
+export interface SlideState {
+  effectiveIndex: number;
+  currentPhotoIndex: number;
+  fromIndex: number;
+  toIndex: number;
+  isPaused: boolean;
+  timeInPhoto: number;
+  photoDuration: number;
+  inTransition: boolean;
+  transitionProgress: number;
+  easedProgress: number;
+  isIntro: boolean;
+  introProgress: number;
+  isOutro: boolean;
+  outroAlpha: number;
+}
+
+export interface ExportConfig {
+  format: ExportFormat;
+  resolution: ResolutionPreset;
+  fps: 24 | 30;
+  quality: 'standard' | 'high';
+  includeAudio: boolean;
+}
+
+export interface ExportProgress {
+  status: 'idle' | 'preparing' | 'rendering' | 'finalizing' | 'done' | 'error' | 'cancelled';
+  currentFrame: number;
+  totalFrames: number;
+  percent: number;
+  message: string;
+  fileSizeMB?: string;
+  durationSec?: number;
+}
+
+export interface AnalysisItem {
+  id: string;
+  severity: 'critico' | 'medio' | 'melhoria';
+  category: 'bug' | 'arquitetura' | 'ux' | 'performance';
+  title: string;
+  originalRef: string;
+  problem: string;
+  solution: string;
+}
+
+export interface SavedProjectPayload {
+  version: 2;
+  savedAt: string;
+  settings: Omit<ProjectSettings, 'background' | 'watermark'> & {
+    background: BackgroundSettings;
+    watermark: WatermarkSettings;
+  };
+  photos: {
+    id: string;
+    name: string;
+    caption: string;
+    dataUrl: string;
+    durationOverride?: number;
+    adjustments: PhotoAdjustments;
+  }[];
+}
