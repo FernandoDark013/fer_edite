@@ -51,6 +51,7 @@ class ErrorBoundary extends React.Component<
 
 const rootEl = document.getElementById('root');
 if (rootEl) {
+  rootEl.dataset.booted = 'true';
   createRoot(rootEl).render(
     <React.StrictMode>
       <ErrorBoundary>

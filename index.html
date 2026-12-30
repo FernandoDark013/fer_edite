@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" style="background-color:#0b0d12;color:#e6e9f0;">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -13,8 +13,101 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,600;1,9..144,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-[#0B0D12] text-[#E6E9F0] antialiased selection:bg-rose-500/30 selection:text-white">
+  <body class="bg-[#0B0D12] text-[#E6E9F0] antialiased selection:bg-rose-500/30 selection:text-white" style="background-color:#0b0d12;color:#e6e9f0;margin:0;">
     <div id="root"></div>
+    <noscript>
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;background:#0b0d12;color:#e6e9f0;text-align:center;">
+        <p>Ative o JavaScript no navegador para usar o editor UrsinhO_ArTs.</p>
+      </div>
+    </noscript>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        var lastError = '';
+        function showBootDiag(title, body, detail) {
+          if (!root || root.dataset.booted === 'true' || root.dataset.diagShown === 'true') return;
+          root.dataset.diagShown = 'true';
+          var wrap = document.createElement('div');
+          wrap.style.cssText = 'min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0b0d12;color:#e6e9f0;font-family:system-ui,-apple-system,sans-serif;box-sizing:border-box;';
+          var card = document.createElement('div');
+          card.style.cssText = 'width:100%;max-width:520px;border:1px solid #2a3142;background:#12151d;border-radius:12px;padding:24px;box-sizing:border-box;';
+          var h = document.createElement('h1');
+          h.style.cssText = 'margin:0;font-size:18px;font-weight:600;color:#ffffff;';
+          h.textContent = title;
+          var p = document.createElement('p');
+          p.style.cssText = 'margin:10px 0 0;font-size:14px;line-height:1.5;color:#9da7b8;';
+          p.textContent = body;
+          card.appendChild(h);
+          card.appendChild(p);
+          if (detail) {
+            var code = document.createElement('pre');
+            code.style.cssText = 'margin:14px 0 0;padding:12px;border-radius:8px;background:#0b0d12;color:#fda4af;font-size:12px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace;';
+            code.textContent = detail;
+            card.appendChild(code);
+          }
+          wrap.appendChild(card);
+          root.replaceChildren(wrap);
+        }
+        window.addEventListener('error', function (e) {
+          var target = e.target;
+          if (target && target !== window && target.tagName === 'SCRIPT') {
+            lastError = 'Falha ao carregar script: ' + (target.getAttribute('src') || 'desconhecido');
+          } else if (e.message) {
+            lastError = e.message;
+          }
+          if (root && root.dataset.booted !== 'true') {
+            setTimeout(function () {
+              if (root.dataset.booted !== 'true') {
+                var isRawSource = !!document.querySelector('script[src="/src/main.tsx"],script[src="./src/main.tsx"]');
+                if (isRawSource) {
+                  showBootDiag(
+                    'O projeto ainda não foi compilado',
+                    'O navegador abriu o arquivo-fonte direto (src/main.tsx). No GitHub, vá em Settings → Pages → Build and deployment → Source e selecione "GitHub Actions". Aguarde a aba Actions ficar verde e recarregue.',
+                    lastError
+                  );
+                } else {
+                  showBootDiag(
+                    'Falha ao carregar o editor',
+                    'Não foi possível iniciar os arquivos JavaScript. Verifique a aba Actions no GitHub ou o console do navegador (F12).',
+                    lastError
+                  );
+                }
+              }
+            }, 600);
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          if (!lastError && e.reason) {
+            lastError = String(e.reason.message || e.reason);
+          }
+        });
+        if (window.location.protocol === 'file:') {
+          showBootDiag(
+            'Arquivo aberto direto do computador (file://)',
+            'O navegador bloqueia módulos JavaScript modernos quando você abre o index.html com clique duplo. Acesse pelo link do GitHub Pages (com Source: GitHub Actions) ou rode localmente com "npm install" e "npm run dev".',
+            window.location.href
+          );
+          return;
+        }
+        setTimeout(function () {
+          if (!root || root.dataset.booted === 'true') return;
+          var isRawSource = !!document.querySelector('script[src="/src/main.tsx"],script[src="./src/main.tsx"]');
+          if (isRawSource) {
+            showBootDiag(
+              'O projeto ainda não foi compilado',
+              'Esta página está servindo o código-fonte bruto (src/main.tsx). No GitHub, vá em Settings → Pages → Source e escolha "GitHub Actions".',
+              lastError
+            );
+          } else {
+            showBootDiag(
+              'O editor não terminou de carregar',
+              'Os scripts não inicializaram dentro do tempo esperado. Pressione Ctrl+Shift+R para limpar o cache ou confira o console do navegador (F12).',
+              lastError
+            );
+          }
+        }, 4000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
