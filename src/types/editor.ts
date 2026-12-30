@@ -26,14 +26,44 @@ export type ExportFormat = 'mp4' | 'webm';
 
 export type PhotoFilterId =
   | 'none'
-  | 'cinematic'
-  | 'vintage'
   | 'bw'
+  | 'vintage'
   | 'vibrant'
+  | 'fade'
+  | 'tealorange'
+  | 'kodak'
+  | 'fujifilm'
+  | 'cinematic'
   | 'warm'
   | 'cool';
 
-export type TransitionType = 'auto' | 'fade' | 'slide' | 'zoom' | 'flash' | 'spin';
+export type TransitionType =
+  | 'auto'
+  | 'fade'
+  | 'fadeblack'
+  | 'slide'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'zoom'
+  | 'zoom-out'
+  | 'wipe'
+  | 'whippan'
+  | 'glitch'
+  | 'flash'
+  | 'zoomblur'
+  | 'spin'
+  | 'blur'
+  | 'lumafade'
+  | 'morph'
+  | 'mask-circle'
+  | 'mask-diamond'
+  | 'pagecurl'
+  | 'pixelate';
+
+export type CropAspectPreset = 'free' | '1:1' | '4:5' | '9:16' | '16:9' | '4:3';
+
+export type ImageExportFormat = 'png' | 'jpeg';
 
 export type FitMode = 'cover' | 'blur-bg';
 
@@ -75,13 +105,44 @@ export interface StyleVisualOptions {
   vignette: number; // 0..80
 }
 
+export interface ProEffectsSettings {
+  portraitBlur: number; // 0..100 (desfoque de fundo / modo retrato)
+  grain: number; // 0..100 (grão de filme)
+  glow: number; // 0..100 (glow / bloom)
+  tiltShift: number; // 0..100 (efeito miniatura)
+  duotone: number; // 0..100 (intensidade duotone)
+  duotoneDark: string;
+  duotoneLight: string;
+  chromatic: number; // 0..100 (glitch / aberração cromática)
+  pixelate: number; // 0..100 (pixelizar)
+  posterize: number; // 0..100 (posterizar)
+}
+
+export const DEFAULT_PRO_EFFECTS: ProEffectsSettings = {
+  portraitBlur: 0,
+  grain: 0,
+  glow: 0,
+  tiltShift: 0,
+  duotone: 0,
+  duotoneDark: '#0f172a',
+  duotoneLight: '#38bdf8',
+  chromatic: 0,
+  pixelate: 0,
+  posterize: 0,
+};
+
 export interface PhotoAdjustments {
   filter: PhotoFilterId;
+  filterIntensity: number; // 0..100 (default 100)
   brightness: number; // 50..160 (default 100)
   contrast: number; // 50..160 (default 100)
   saturation: number; // 0..200 (default 100)
+  vibrance: number; // -100..100 (default 0)
   exposure: number; // -50..50 (default 0)
   temperature: number; // -50..50 (default 0, cool..warm)
+  sharpen: number; // 0..100 (default 0)
+  shadows: number; // -50..50 (default 0)
+  highlights: number; // -50..50 (default 0)
   sepia: number; // 0..100 (default 0)
   hueRotate: number; // -180..180 deg (default 0)
   blur: number; // 0..20 px (default 0)
@@ -91,7 +152,10 @@ export interface PhotoAdjustments {
   fitMode: FitMode;
   focalPoint: FocalPoint;
   transitionIn: TransitionType;
+  /** Optional individual transition duration in seconds (0.15..1.5) */
+  transitionDuration?: number;
   cropZoom: number; // 100..250 (default 100)
+  cropAspect?: CropAspectPreset;
   panX: number; // -100..100 (default 0)
   panY: number; // -100..100 (default 0)
   fadeIn: number; // 0..2 sec (default 0)
@@ -100,11 +164,16 @@ export interface PhotoAdjustments {
 
 export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   filter: 'none',
+  filterIntensity: 100,
   brightness: 100,
   contrast: 100,
   saturation: 100,
+  vibrance: 0,
   exposure: 0,
   temperature: 0,
+  sharpen: 0,
+  shadows: 0,
+  highlights: 0,
   sepia: 0,
   hueRotate: 0,
   blur: 0,
@@ -115,6 +184,7 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   focalPoint: 'center',
   transitionIn: 'auto',
   cropZoom: 100,
+  cropAspect: 'free',
   panX: 0,
   panY: 0,
   fadeIn: 0,
@@ -234,6 +304,7 @@ export interface ProjectSettings {
   showParticles: boolean;
   showGhosts: boolean;
   effects: EffectId[];
+  proEffects: ProEffectsSettings;
   showBrandTitle: boolean;
   showProjectBadge: boolean;
   showCaptions: boolean;

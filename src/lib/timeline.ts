@@ -80,7 +80,12 @@ export function buildTimelineSegments(
     const holdStart = cursor;
     const holdEnd = cursor + holdDuration;
     const hasNext = i < photos.length - 1;
-    const transEnd = hasNext ? holdEnd + trans : holdEnd;
+    const nextOverride = hasNext ? photos[i + 1]?.adjustments.transitionDuration : undefined;
+    const clipTrans =
+      typeof nextOverride === 'number' && Number.isFinite(nextOverride) && nextOverride >= 0.1
+        ? Math.max(0.15, Math.min(1.5, nextOverride))
+        : trans;
+    const transEnd = hasNext ? holdEnd + clipTrans : holdEnd;
 
     segments.push({
       photoIndex: i,

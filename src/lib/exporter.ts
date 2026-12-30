@@ -9,6 +9,7 @@ import {
 import type {
   ExportConfig,
   ExportProgress,
+  ImageExportFormat,
   PhotoItem,
   ProjectSettings,
 } from '../types/editor';
@@ -166,14 +167,18 @@ export function estimateExportSizeMb(
   return ((videoBps + audioBps) * durationSec * containerOverhead) / (8 * 1024 * 1024);
 }
 
-export function downloadSnapshotPng(
+export function downloadEditedImage(
   photos: PhotoItem[],
   settings: ProjectSettings,
   assets: RenderAssets,
   timeSec: number,
-  resolution: '720p' | '1080p' = '1080p'
+  options: {
+    format: ImageExportFormat;
+    resolution: '720p' | '1080p';
+    quality: number; // 0.1..1
+  }
 ): void {
-  const { width, height } = getCanvasDimensions(settings.aspectRatio, resolution);
+  const { width, height } = getCanvasDimensions(settings.aspectRatio, options.resolution);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -181,11 +186,32 @@ export function downloadSnapshotPng(
   if (!ctx) return;
 
   renderFrameAtTime(ctx, width, height, timeSec, photos, settings, assets);
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const slug = sanitizeFileName(settings.projectName || settings.brandTitle);
-    triggerDownload(blob, `${slug}-capa-${settings.aspectRatio.replace(':', 'x')}.png`);
-  }, 'image/png');
+  const mime = options.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const ext = options.format === 'jpeg' ? 'jpg' : 'png';
+  const q = Math.max(0.1, Math.min(1, options.quality));
+  canvas.toBlob(
+    (blob) => {
+      if (!blob) return;
+      const slug = sanitizeFileName(settings.projectName || settings.brandTitle);
+      triggerDownload(blob, `${slug}-editado-${settings.aspectRatio.replace(':', 'x')}.${ext}`);
+    },
+    mime,
+    options.format === 'jpeg' ? q : undefined
+  );
+}
+
+export function downloadSnapshotPng(
+  photos: PhotoItem[],
+  settings: ProjectSettings,
+  assets: RenderAssets,
+  timeSec: number,
+  resolution: '720p' | '1080p' = '1080p'
+): void {
+  downloadEditedImage(photos, settings, assets, timeSec, {
+    format: 'png',
+    resolution,
+    quality: 1,
+  });
 }
 
 export async function exportVideo(

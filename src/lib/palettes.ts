@@ -1,6 +1,7 @@
 import type {
   AspectRatio,
   CaptionFont,
+  CropAspectPreset,
   DurationMode,
   EffectId,
   PaletteId,
@@ -10,6 +11,7 @@ import type {
   TransitionType,
   VisualStyle,
 } from '../types/editor';
+import { DEFAULT_PRO_EFFECTS } from '../types/editor';
 
 export interface PaletteSpec {
   id: PaletteId;
@@ -107,21 +109,50 @@ export const VIDEO_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export const PHOTO_FILTERS: { id: PhotoFilterId; label: string; css: string }[] = [
   { id: 'none', label: 'Original', css: '' },
+  { id: 'bw', label: 'P&B', css: 'grayscale(1) contrast(1.14)' },
+  { id: 'vintage', label: 'Sépia', css: 'sepia(0.55) contrast(0.95) brightness(1.04)' },
+  { id: 'vibrant', label: 'Vivid / Pop', css: 'saturate(1.48) contrast(1.12) brightness(1.02)' },
+  { id: 'fade', label: 'Fade Matte', css: 'contrast(0.84) brightness(1.08) saturate(0.86)' },
+  { id: 'tealorange', label: 'Teal & Orange', css: 'contrast(1.16) saturate(1.22)' },
+  { id: 'kodak', label: 'Kodak Gold', css: 'contrast(1.08) saturate(1.18) sepia(0.18) brightness(1.03)' },
+  { id: 'fujifilm', label: 'Fujifilm', css: 'contrast(1.04) saturate(1.1) hue-rotate(8deg) brightness(1.02)' },
   { id: 'cinematic', label: 'Cinema', css: 'contrast(1.12) saturate(0.88) sepia(0.14)' },
-  { id: 'vintage', label: 'Vintage', css: 'sepia(0.45) contrast(0.96) brightness(1.04)' },
-  { id: 'bw', label: 'P&B', css: 'grayscale(1) contrast(1.12)' },
-  { id: 'vibrant', label: 'Vibrante', css: 'saturate(1.4) contrast(1.08)' },
   { id: 'warm', label: 'Quente', css: 'sepia(0.24) saturate(1.2) hue-rotate(-8deg)' },
   { id: 'cool', label: 'Frio', css: 'saturate(1.08) hue-rotate(14deg) brightness(1.02)' },
 ];
 
-export const TRANSITION_TYPE_OPTIONS: { id: TransitionType; label: string }[] = [
-  { id: 'auto', label: 'Padrão do estilo' },
-  { id: 'fade', label: 'Fade suave' },
-  { id: 'slide', label: 'Deslizar lateral' },
-  { id: 'zoom', label: 'Zoom explosivo' },
-  { id: 'flash', label: 'Flash branco' },
-  { id: 'spin', label: 'Giro rápido' },
+export const TRANSITION_TYPE_OPTIONS: { id: TransitionType; label: string; category: string }[] = [
+  { id: 'auto', label: 'Padrão do estilo', category: 'Base' },
+  { id: 'fade', label: 'Fade / Crossfade', category: 'Base' },
+  { id: 'fadeblack', label: 'Fade to Black', category: 'Base' },
+  { id: 'lumafade', label: 'Luma Fade', category: 'Base' },
+  { id: 'slide', label: 'Slide Esquerda', category: 'Movimento' },
+  { id: 'slide-right', label: 'Slide Direita', category: 'Movimento' },
+  { id: 'slide-up', label: 'Slide Cima', category: 'Movimento' },
+  { id: 'slide-down', label: 'Slide Baixo', category: 'Movimento' },
+  { id: 'whippan', label: 'Whip Pan (Blur)', category: 'Movimento' },
+  { id: 'wipe', label: 'Wipe / Cortina', category: 'Movimento' },
+  { id: 'zoom', label: 'Zoom In', category: 'Câmera' },
+  { id: 'zoom-out', label: 'Zoom Out', category: 'Câmera' },
+  { id: 'zoomblur', label: 'Zoom Blur (Cross)', category: 'Câmera' },
+  { id: 'spin', label: 'Spin / Rotação', category: 'Câmera' },
+  { id: 'blur', label: 'Blur Transition', category: 'Câmera' },
+  { id: 'flash', label: 'Flash / Light Leak', category: 'Criativa' },
+  { id: 'glitch', label: 'Glitch', category: 'Criativa' },
+  { id: 'morph', label: 'Morph / Warp', category: 'Criativa' },
+  { id: 'mask-circle', label: 'Máscara Círculo', category: 'Criativa' },
+  { id: 'mask-diamond', label: 'Máscara Losango', category: 'Criativa' },
+  { id: 'pagecurl', label: 'Page Curl / Flip 3D', category: 'Criativa' },
+  { id: 'pixelate', label: 'Pixelate / Mosaic', category: 'Criativa' },
+];
+
+export const CROP_ASPECT_OPTIONS: { id: CropAspectPreset; label: string; ratio: number | null }[] = [
+  { id: 'free', label: 'Livre', ratio: null },
+  { id: '1:1', label: '1:1', ratio: 1 },
+  { id: '4:5', label: '4:5', ratio: 4 / 5 },
+  { id: '9:16', label: '9:16', ratio: 9 / 16 },
+  { id: '16:9', label: '16:9', ratio: 16 / 9 },
+  { id: '4:3', label: '4:3', ratio: 4 / 3 },
 ];
 
 export const EFFECT_OPTIONS: { id: EffectId; label: string }[] = [
@@ -148,7 +179,7 @@ export const DURATION_PRESETS: Record<DurationMode, { label: string; hold: numbe
   long: { label: 'Longo', hold: 4.0 },
 };
 
-export const TRANSITION_OPTIONS = [0.3, 0.5, 0.8, 1.2];
+export const TRANSITION_OPTIONS = [0.2, 0.3, 0.4, 0.5, 0.8, 1.2];
 
 export const ASPECT_RATIO_OPTIONS: { id: AspectRatio; label: string; hint: string }[] = [
   { id: '9:16', label: '9:16', hint: 'Reels / TikTok' },
@@ -187,12 +218,13 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   },
   palette: 'neon',
   aspectRatio: '9:16',
-  transitionTime: 0.5,
+  transitionTime: 0.4,
   durationMode: 'medium',
   kenBurns: 'soft',
   showParticles: true,
   showGhosts: true,
   effects: ['particles', 'ghosts'],
+  proEffects: { ...DEFAULT_PRO_EFFECTS },
   showBrandTitle: true,
   showProjectBadge: true,
   showCaptions: true,

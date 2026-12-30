@@ -6,8 +6,14 @@ import type {
 } from '../types/editor';
 import { sampleAudioEnergy } from './audio';
 import { drawAudioVisualizer, drawEffectsLayer } from './effects';
+import {
+  applyProEffectsPostPass,
+  getPixelAdjustedSource,
+  needsPixelAdjustmentPass,
+} from './imageFx';
 import { CAPTION_FONT_CSS, PALETTES, PHOTO_FILTERS } from './palettes';
 import { buildTimelineSegments, getSlideState } from './timeline';
+import { renderWebGLTransition } from './webglTransitions';
 
 const CAPTION_FADE_OUT = 0.4;
 const DEV_YEAR = '2026';
@@ -16,6 +22,32 @@ export interface RenderAssets {
   bgImage?: HTMLImageElement | null;
   watermarkImage?: HTMLImageElement | null;
   audioTrack?: LoadedAudioTrack | null;
+}
+
+export interface RenderOptions {
+  /** Render raw untouched media without filters, color grading, or pro effects (for Before/After compare) */
+  bypassFx?: boolean;
+}
+
+let activeBypassFx = false;
+let transFromCanvas: HTMLCanvasElement | null = null;
+let transToCanvas: HTMLCanvasElement | null = null;
+
+function ensureTransScratch(which: 'from' | 'to', w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] | null {
+  let c = which === 'from' ? transFromCanvas : transToCanvas;
+  if (!c) {
+    c = document.createElement('canvas');
+    if (which === 'from') transFromCanvas = c;
+    else transToCanvas = c;
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, w, h);
+  return [c, ctx];
 }
 
 function getKenBurnsAmount(settings: ProjectSettings): number {
@@ -47,8 +79,10 @@ function drawRoundedRect(
 }
 
 function buildPhotoFilterCss(photo: PhotoItem): string {
+  if (activeBypassFx) return 'none';
   const adj = photo.adjustments;
-  const preset = PHOTO_FILTERS.find((f) => f.id === adj.filter)?.css ?? '';
+  const skipCssPreset = needsPixelAdjustmentPass(adj);
+  const preset = skipCssPreset ? '' : (PHOTO_FILTERS.find((f) => f.id === adj.filter)?.css ?? '');
   const parts: string[] = [];
   if (preset) parts.push(preset);
 
@@ -115,7 +149,17 @@ function drawImageTransformed(
 ): void {
   const drawable = getDrawableSource(photo);
   if (!drawable || dw <= 0 || dh <= 0) return;
-  const { source, nw, nh } = drawable;
+  const { nw, nh } = drawable;
+  const source = activeBypassFx
+    ? drawable.source
+    : getPixelAdjustedSource(
+        photo.id,
+        drawable.source,
+        nw,
+        nh,
+        photo.adjustments,
+        photo.mediaType === 'video'
+      );
 
   const adj = photo.adjustments;
   const cropMul = Math.max(1, (adj.cropZoom ?? 100) / 100);
@@ -1607,7 +1651,7 @@ function drawOutroCard(
   ctx.restore();
 }
 
-// Per-slide transition overlay (applies when photo.adjustments.transitionIn !== 'auto')
+// Per-slide WebGL GLSL transition with graceful Canvas2D fallback
 function applyCustomTransitionOverlay(
   ctx: CanvasRenderingContext2D,
   photos: PhotoItem[],
@@ -1615,41 +1659,111 @@ function applyCustomTransitionOverlay(
   layout: LayoutMetrics
 ): void {
   if (!slideState.inTransition) return;
+  const fromPhoto = photos[slideState.fromIndex];
   const toPhoto = photos[slideState.toIndex];
   const tr = toPhoto?.adjustments.transitionIn ?? 'auto';
-  if (tr === 'auto') return;
+  if (tr === 'auto' || !fromPhoto || !toPhoto) return;
 
+  // Attempt GPU WebGL GLSL shader transition first
+  const sFrom = ensureTransScratch('from', layout.width, layout.height);
+  const sTo = ensureTransScratch('to', layout.width, layout.height);
+  if (sFrom && sTo) {
+    const [fromCanvas, fCtx] = sFrom;
+    const [toCanvas, tCtx] = sTo;
+    fCtx.fillStyle = '#090b10';
+    fCtx.fillRect(0, 0, layout.width, layout.height);
+    drawImageTransformed(fCtx, fromPhoto, 0, 0, layout.width, layout.height);
+
+    tCtx.fillStyle = '#090b10';
+    tCtx.fillRect(0, 0, layout.width, layout.height);
+    drawImageTransformed(tCtx, toPhoto, 0, 0, layout.width, layout.height);
+
+    const rendered = renderWebGLTransition(
+      ctx,
+      fromCanvas,
+      toCanvas,
+      tr,
+      slideState.transitionProgress,
+      layout.width,
+      layout.height
+    );
+    if (rendered) return;
+  }
+
+  // Graceful Canvas2D fallback if WebGL is unavailable
   const p = slideState.easedProgress;
   if (tr === 'flash') {
     const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.88;
     ctx.fillStyle = `rgba(255,255,255,${a})`;
     ctx.fillRect(0, 0, layout.width, layout.height);
-  } else if (tr === 'fade') {
-    const a = Math.sin(slideState.transitionProgress * Math.PI) * 0.55;
-    ctx.fillStyle = `rgba(8,10,16,${a})`;
+  } else if (tr === 'fadeblack') {
+    const a = Math.sin(slideState.transitionProgress * Math.PI);
+    ctx.fillStyle = `rgba(0,0,0,${a})`;
     ctx.fillRect(0, 0, layout.width, layout.height);
-  } else if (tr === 'slide' && toPhoto) {
-    const offset = (1 - p) * layout.width;
+  } else if (tr === 'fade' || tr === 'lumafade' || tr === 'blur' || tr === 'pixelate' || tr === 'morph') {
     ctx.save();
-    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.35;
-    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height, 1.05);
+    ctx.globalAlpha = p;
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
     ctx.restore();
-  } else if (tr === 'zoom' && toPhoto) {
-    const scale = 1.35 - p * 0.35;
+  } else if (tr === 'slide' || tr === 'whippan') {
+    const offset = (1 - p) * layout.width;
+    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height);
+  } else if (tr === 'slide-right') {
+    const offset = -(1 - p) * layout.width;
+    drawImageTransformed(ctx, toPhoto, offset, 0, layout.width, layout.height);
+  } else if (tr === 'slide-up') {
+    const offset = (1 - p) * layout.height;
+    drawImageTransformed(ctx, toPhoto, 0, offset, layout.width, layout.height);
+  } else if (tr === 'slide-down') {
+    const offset = -(1 - p) * layout.height;
+    drawImageTransformed(ctx, toPhoto, 0, offset, layout.width, layout.height);
+  } else if (tr === 'wipe' || tr === 'pagecurl') {
     ctx.save();
-    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.45;
+    ctx.beginPath();
+    ctx.rect(0, 0, layout.width * p, layout.height);
+    ctx.clip();
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  } else if (tr === 'mask-circle') {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(layout.width / 2, layout.height / 2, Math.hypot(layout.width, layout.height) * 0.6 * p, 0, Math.PI * 2);
+    ctx.clip();
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  } else if (tr === 'mask-diamond') {
+    const r = (layout.width + layout.height) * 0.6 * p;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(layout.width / 2, layout.height / 2 - r);
+    ctx.lineTo(layout.width / 2 + r, layout.height / 2);
+    ctx.lineTo(layout.width / 2, layout.height / 2 + r);
+    ctx.lineTo(layout.width / 2 - r, layout.height / 2);
+    ctx.closePath();
+    ctx.clip();
+    drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  } else if (tr === 'zoom' || tr === 'zoomblur' || tr === 'zoom-out') {
+    const scale = tr === 'zoom-out' ? 0.75 + p * 0.25 : 1.35 - p * 0.35;
+    ctx.save();
+    ctx.globalAlpha = p;
     ctx.translate(layout.width / 2, layout.height / 2);
     ctx.scale(scale, scale);
     ctx.translate(-layout.width / 2, -layout.height / 2);
     drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
     ctx.restore();
-  } else if (tr === 'spin' && toPhoto) {
+  } else if (tr === 'spin') {
     ctx.save();
-    ctx.globalAlpha = Math.sin(slideState.transitionProgress * Math.PI) * 0.45;
+    ctx.globalAlpha = p;
     ctx.translate(layout.width / 2, layout.height / 2);
     ctx.rotate((1 - p) * 0.45);
     ctx.translate(-layout.width / 2, -layout.height / 2);
     drawImageTransformed(ctx, toPhoto, 0, 0, layout.width, layout.height);
+    ctx.restore();
+  } else if (tr === 'glitch') {
+    ctx.save();
+    ctx.globalAlpha = p;
+    drawImageTransformed(ctx, toPhoto, Math.sin(p * 30) * 16, 0, layout.width, layout.height);
     ctx.restore();
   }
 }
@@ -1663,8 +1777,10 @@ export function renderFrameAtTime(
   t: number,
   photos: PhotoItem[],
   settings: ProjectSettings,
-  assets: RenderAssets = {}
+  assets: RenderAssets = {},
+  options: RenderOptions = {}
 ): SlideState {
+  activeBypassFx = Boolean(options.bypassFx);
   const palette = PALETTES[settings.palette];
   const layout = getLayoutMetrics(width, height, settings);
   const { outroStart } = buildTimelineSegments(photos, settings);
@@ -1811,6 +1927,12 @@ export function renderFrameAtTime(
       ctx.restore();
     }
   }
+
+  // Apply combinable pro post-processing effects (portrait blur, tilt-shift, glow, grain, duotone, chromatic, pixelate, posterize)
+  if (!activeBypassFx) {
+    applyProEffectsPostPass(ctx, width, height, settings.proEffects, t);
+  }
+  activeBypassFx = false;
 
   return slideState;
 }

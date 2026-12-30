@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { EditorWorkspace } from './components/EditorWorkspace';
 import { ExportModal } from './components/ExportModal';
-import { decodeAudioFile } from './lib/audio';
+import { decodeAudioFile, detectAudioBeatTimestamps } from './lib/audio';
 import {
+  downloadEditedImage,
   downloadSnapshotPng,
   exportVideo,
   isMp4ExportSupported,
@@ -21,13 +22,16 @@ import {
 } from './lib/media';
 import { DEFAULT_SETTINGS } from './lib/palettes';
 import { getClipTimeRange, getTotalDuration } from './lib/timeline';
-import type {
-  ExportConfig,
-  ExportProgress,
-  LoadedAudioTrack,
-  PhotoAdjustments,
-  PhotoItem,
-  ProjectSettings,
+import {
+  DEFAULT_PRO_EFFECTS,
+  type ExportConfig,
+  type ExportProgress,
+  type ImageExportFormat,
+  type LoadedAudioTrack,
+  type PhotoAdjustments,
+  type PhotoItem,
+  type ProjectSettings,
+  type ResolutionPreset,
 } from './types/editor';
 
 const STORAGE_KEY = 'ursinho-arts-settings-v4';
@@ -46,6 +50,7 @@ function loadSavedSettings(): ProjectSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       styleOptions: { ...DEFAULT_SETTINGS.styleOptions, ...(parsed.styleOptions ?? {}) },
+      proEffects: { ...DEFAULT_PRO_EFFECTS, ...(parsed.proEffects ?? {}) },
       captionStyle: { ...DEFAULT_SETTINGS.captionStyle, ...(parsed.captionStyle ?? {}) },
       intro: { ...DEFAULT_SETTINGS.intro, ...(parsed.intro ?? {}) },
       background: { ...DEFAULT_SETTINGS.background, ...(parsed.background ?? {}) },
@@ -96,6 +101,7 @@ export default function App() {
   const photosRef = useRef<PhotoItem[]>([]);
   photosRef.current = photos;
   const lastHistoryPushRef = useRef(0);
+  const currentTimeRef = useRef(0);
 
   const showToast = useCallback((message: string, tone: 'info' | 'error' | 'ok' = 'info') => {
     setToast({ message, tone });
@@ -388,10 +394,15 @@ export default function App() {
           adjustments: {
             ...item.adjustments,
             filter: adj.filter,
+            filterIntensity: adj.filterIntensity ?? 100,
             brightness: adj.brightness,
             contrast: adj.contrast,
             saturation: adj.saturation,
+            vibrance: adj.vibrance ?? 0,
             exposure: adj.exposure ?? 0,
+            shadows: adj.shadows ?? 0,
+            highlights: adj.highlights ?? 0,
+            sharpen: adj.sharpen ?? 0,
             temperature: adj.temperature ?? 0,
             sepia: adj.sepia ?? 0,
             hueRotate: adj.hueRotate ?? 0,
@@ -410,11 +421,16 @@ export default function App() {
       const src = photos[index];
       if (!src || photos.length < 2) return;
       const tr = src.adjustments.transitionIn;
+      const trDur = src.adjustments.transitionDuration;
       pushHistory(settings, photos);
       setPhotos((prev) =>
         prev.map((item) => ({
           ...item,
-          adjustments: { ...item.adjustments, transitionIn: tr },
+          adjustments: {
+            ...item.adjustments,
+            transitionIn: tr,
+            transitionDuration: trDur,
+          },
         }))
       );
       showToast('Transição aplicada a todos os clipes.', 'ok');
@@ -512,6 +528,42 @@ export default function App() {
     showToast(`Cada foto ajustada para ${perPhoto.toFixed(1)}s.`, 'ok');
   }, [audioTrack, photos, settings, pushHistory, showToast]);
 
+  const handleSyncPhotosToBeats = useCallback(() => {
+    if (!audioTrack || photos.length === 0) {
+      showToast('Importe uma música e pelo menos uma foto antes de sincronizar.', 'error');
+      return;
+    }
+    const trimStart = Math.max(0, Math.min(settings.audio.trimStart, audioTrack.duration - 0.1));
+    const trimEnd =
+      settings.audio.trimEnd > trimStart
+        ? Math.min(settings.audio.trimEnd, audioTrack.duration)
+        : audioTrack.duration;
+    const beats = detectAudioBeatTimestamps(audioTrack, trimStart, trimEnd, 0.65);
+
+    if (beats.length < 2) {
+      showToast('Poucas batidas nítidas detectadas — use a distribuição igual.', 'info');
+      return;
+    }
+
+    const introDur = settings.intro.enabled ? settings.intro.duration : 0;
+    const trTime = settings.transitionTime;
+    const cutPoints = beats.filter((b) => b >= introDur + 0.45);
+    const usable = cutPoints.length >= 2 ? cutPoints : beats;
+
+    pushHistory(settings, photos);
+    setPhotos((prev) =>
+      prev.map((p, i) => {
+        const startT = i === 0 ? 0 : usable[(i - 1) % usable.length];
+        const endT = usable[i % usable.length];
+        let rawDur = endT > startT ? endT - startT : 1.8;
+        if (i === 0 && introDur > 0 && rawDur > introDur + 0.5) rawDur -= introDur;
+        const clamped = Math.max(0.4, Math.min(8, Math.round((rawDur + (i > 0 ? trTime : 0)) * 10) / 10));
+        return { ...p, durationOverride: clamped };
+      })
+    );
+    showToast(`Cortes sincronizados com ${usable.length} batida(s) da música.`, 'ok');
+  }, [audioTrack, photos, settings, pushHistory, showToast]);
+
   const handleSaveProject = useCallback(() => {
     if (photos.length === 0) return;
     try {
@@ -533,6 +585,7 @@ export default function App() {
           ...prev,
           ...loaded.settings,
           styleOptions: { ...prev.styleOptions, ...(loaded.settings.styleOptions ?? {}) },
+          proEffects: { ...DEFAULT_PRO_EFFECTS, ...(loaded.settings.proEffects ?? {}) },
           captionStyle: { ...prev.captionStyle, ...(loaded.settings.captionStyle ?? {}) },
           intro: { ...prev.intro, ...(loaded.settings.intro ?? {}) },
           background: { ...prev.background, ...(loaded.settings.background ?? {}) },
@@ -555,6 +608,18 @@ export default function App() {
       if (photos.length === 0) return;
       downloadSnapshotPng(photos, settings, renderAssets, timeSec, '1080p');
       showToast('Capa PNG baixada em alta resolução.', 'ok');
+    },
+    [photos, settings, renderAssets, showToast]
+  );
+
+  const handleExportImage = useCallback(
+    (opts: { format: ImageExportFormat; resolution: ResolutionPreset; quality: number }) => {
+      if (photos.length === 0) return;
+      downloadEditedImage(photos, settings, renderAssets, currentTimeRef.current, opts);
+      showToast(
+        `Foto salva em ${opts.format === 'jpeg' ? `JPG (${Math.round(opts.quality * 100)}%)` : 'PNG'} (${opts.resolution}).`,
+        'ok'
+      );
     },
     [photos, settings, renderAssets, showToast]
   );
@@ -627,7 +692,7 @@ export default function App() {
             className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Download className="h-3.5 w-3.5" />
-            Exportar vídeo
+            Exportar
           </button>
         </div>
       </header>
@@ -659,6 +724,10 @@ export default function App() {
         onUploadAudio={handleUploadAudio}
         onRemoveAudio={handleRemoveAudio}
         onSyncPhotosToAudio={handleSyncPhotosToAudio}
+        onSyncPhotosToBeats={handleSyncPhotosToBeats}
+        onTimeChange={(t) => {
+          currentTimeRef.current = t;
+        }}
         onSaveProject={handleSaveProject}
         onOpenProject={handleOpenProject}
         onCaptureSnapshot={handleCaptureSnapshot}
@@ -681,6 +750,7 @@ export default function App() {
         progress={exportProgress}
         onStartExport={handleStartExport}
         onCancelExport={() => abortRef.current?.abort()}
+        onExportImage={handleExportImage}
       />
 
       {toast && (

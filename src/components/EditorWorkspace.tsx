@@ -20,6 +20,7 @@ import {
   SkipForward,
   SlidersHorizontal,
   Sparkles,
+  SplitSquareHorizontal,
   StepBack,
   StepForward,
   Type,
@@ -73,6 +74,8 @@ interface EditorWorkspaceProps {
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
   onSyncPhotosToAudio: () => void;
+  onSyncPhotosToBeats: () => void;
+  onTimeChange?: (timeSec: number) => void;
   onSaveProject: () => void;
   onOpenProject: (file: File) => void;
   onCaptureSnapshot: (timeSec: number) => void;
@@ -112,6 +115,7 @@ const SHORTCUT_ITEMS: [string, string][] = [
   ['Delete', 'Remover clipe selecionado'],
   ['M', 'Silenciar / ativar prévia'],
   ['G', 'Mostrar / ocultar grade guia'],
+  ['C', 'Comparar antes / depois'],
   ['Ctrl + Z / Y', 'Desfazer / Refazer'],
   ['?', 'Abrir / fechar atalhos'],
 ];
@@ -143,6 +147,8 @@ export function EditorWorkspace({
   onUploadAudio,
   onRemoveAudio,
   onSyncPhotosToAudio,
+  onSyncPhotosToBeats,
+  onTimeChange,
   onSaveProject,
   onOpenProject,
   onCaptureSnapshot,
@@ -153,6 +159,8 @@ export function EditorWorkspace({
   isImporting,
 }: EditorWorkspaceProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const beforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const compareStageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const openProjInputRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -176,8 +184,22 @@ export function EditorWorkspace({
   const [loopPreview, setLoopPreview] = useState(true);
   const [previewMuted, setPreviewMuted] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [comparePos, setComparePos] = useState(50);
+  const [draggingCompare, setDraggingCompare] = useState(false);
   const [expandPreview, setExpandPreview] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [isWideScreen, setIsWideScreen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1280px)');
+    const sync = () => setIsWideScreen(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const totalDuration = getTotalDuration(photos, settings);
   const dims = getCanvasDimensions(settings.aspectRatio, '720p');
@@ -284,13 +306,23 @@ export function EditorWorkspace({
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) return;
       renderFrameAtTime(ctx, previewW, previewH, t, photos, settings, renderAssets);
+
+      if (compareMode && beforeCanvasRef.current) {
+        const bCtx = beforeCanvasRef.current.getContext('2d', { alpha: false });
+        if (bCtx) {
+          renderFrameAtTime(bCtx, previewW, previewH, t, photos, settings, renderAssets, {
+            bypassFx: true,
+          });
+        }
+      }
     },
-    [previewW, previewH, photos, settings, renderAssets]
+    [previewW, previewH, photos, settings, renderAssets, compareMode]
   );
 
   useEffect(() => {
     drawAt(currentTime);
-  }, [drawAt, currentTime]);
+    onTimeChange?.(currentTime);
+  }, [drawAt, currentTime, onTimeChange]);
 
   // Synchronize HTMLVideoElement clips during preview playback and scrubbing
   useEffect(() => {
@@ -456,6 +488,9 @@ export function EditorWorkspace({
       } else if (k === 'g') {
         e.preventDefault();
         setShowGrid((g) => !g);
+      } else if (k === 'c' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setCompareMode((v) => !v);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         jumpToPhoto(selectedIndex - 1);
@@ -549,6 +584,36 @@ export function EditorWorkspace({
   };
 
   const selectedPhoto = photos[selectedIndex];
+  const leftTabs = isWideScreen ? SIDEBAR_TABS.filter((t) => t.id !== 'foto') : SIDEBAR_TABS;
+  const activeLeftTab: SidebarTab = isWideScreen && tab === 'foto' ? 'estilo' : tab;
+
+  const sharedPanelProps = {
+    settings,
+    onSettingsChange,
+    selectedPhoto,
+    selectedIndex,
+    photoCount: photos.length,
+    onUpdatePhotoCaption,
+    onUpdatePhotoDuration,
+    onUpdatePhotoAdjustments,
+    onUpdateClipProps,
+    onApplyColorToAll,
+    onApplyTransitionToAll,
+    onSplitClipAtPlayhead: () => {
+      setIsPlaying(false);
+      onSplitClipAtTime(currentTime);
+    },
+    onDuplicatePhoto,
+    onUploadBgImage,
+    onUploadWatermark,
+    audioTrack,
+    onUploadAudio,
+    onRemoveAudio,
+    onSyncPhotosToAudio,
+    onSyncPhotosToBeats,
+    selectedOverlayId,
+    onSelectOverlayId: setSelectedOverlayId,
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -574,21 +639,21 @@ export function EditorWorkspace({
 
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-20 bg-black/60 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-20 bg-black/60 backdrop-blur-[2px] md:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-hidden="true"
         />
       )}
 
-      {/* Left Tabbed Control Sidebar */}
+      {/* Left Tabbed Control Sidebar — docked on md+ (768px+) */}
       <aside
-        className={`fixed top-14 bottom-0 left-0 z-30 flex w-[308px] shrink-0 flex-col border-r border-[#1F2431] bg-[#10131A] transition-transform duration-200 ${
+        className={`fixed top-14 bottom-0 left-0 z-30 flex w-[296px] shrink-0 flex-col border-r border-[#1F2431] bg-[#10131A] transition-transform duration-200 ${
           expandPreview
-            ? 'lg:hidden'
-            : 'lg:static lg:top-auto lg:z-auto lg:translate-x-0'
+            ? 'md:hidden'
+            : 'md:static md:top-auto md:z-auto md:translate-x-0'
         } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="flex items-center justify-between border-b border-[#1F2431] px-4 py-2.5 lg:hidden">
+        <div className="flex items-center justify-between border-b border-[#1F2431] px-4 py-2.5 md:hidden">
           <span className="text-xs font-semibold text-[#C6CEDB]">Painel do editor</span>
           <button
             onClick={() => setSidebarOpen(false)}
@@ -599,10 +664,14 @@ export function EditorWorkspace({
           </button>
         </div>
 
-        {/* 5 Clean Icon Tabs */}
-        <div className="grid shrink-0 grid-cols-5 border-b border-[#1F2431] bg-[#0D1016]">
-          {SIDEBAR_TABS.map(({ id, label, Icon }) => {
-            const active = tab === id;
+        {/* Clean Icon Tabs (4 on xl+ where Ajustes is docked right, 5 on smaller screens) */}
+        <div
+          className={`grid shrink-0 border-b border-[#1F2431] bg-[#0D1016] ${
+            leftTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
+          }`}
+        >
+          {leftTabs.map(({ id, label, Icon }) => {
+            const active = activeLeftTab === id;
             return (
               <button
                 key={id}
@@ -621,33 +690,7 @@ export function EditorWorkspace({
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          <SidebarPanels
-            tab={tab}
-            settings={settings}
-            onSettingsChange={onSettingsChange}
-            selectedPhoto={selectedPhoto}
-            selectedIndex={selectedIndex}
-            photoCount={photos.length}
-            onUpdatePhotoCaption={onUpdatePhotoCaption}
-            onUpdatePhotoDuration={onUpdatePhotoDuration}
-            onUpdatePhotoAdjustments={onUpdatePhotoAdjustments}
-            onUpdateClipProps={onUpdateClipProps}
-            onApplyColorToAll={onApplyColorToAll}
-            onApplyTransitionToAll={onApplyTransitionToAll}
-            onSplitClipAtPlayhead={() => {
-              setIsPlaying(false);
-              onSplitClipAtTime(currentTime);
-            }}
-            onDuplicatePhoto={onDuplicatePhoto}
-            onUploadBgImage={onUploadBgImage}
-            onUploadWatermark={onUploadWatermark}
-            audioTrack={audioTrack}
-            onUploadAudio={onUploadAudio}
-            onRemoveAudio={onRemoveAudio}
-            onSyncPhotosToAudio={onSyncPhotosToAudio}
-            selectedOverlayId={selectedOverlayId}
-            onSelectOverlayId={setSelectedOverlayId}
-          />
+          <SidebarPanels tab={activeLeftTab} {...sharedPanelProps} />
         </div>
 
         <footer className="border-t border-[#1F2431] px-4 py-2.5 text-[11px] text-[#788296]">
@@ -665,7 +708,7 @@ export function EditorWorkspace({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSidebarOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#282F3E] bg-[#171B26] px-2.5 py-1.5 text-xs font-medium text-[#D8DEE9] lg:hidden"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#282F3E] bg-[#171B26] px-2.5 py-1.5 text-xs font-medium text-[#D8DEE9] md:hidden"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               Ajustes
@@ -735,6 +778,19 @@ export function EditorWorkspace({
               <Keyboard className="h-3.5 w-3.5" />
             </button>
             <button
+              onClick={() => setCompareMode((v) => !v)}
+              disabled={photos.length === 0}
+              title="Comparar antes e depois (C)"
+              aria-label="Comparar antes e depois"
+              className={`hidden h-8 w-8 items-center justify-center rounded-md disabled:opacity-35 sm:flex ${
+                compareMode
+                  ? 'bg-cyan-500/20 text-cyan-300'
+                  : 'text-[#9DA7B8] hover:bg-[#1C2230] hover:text-white'
+              }`}
+            >
+              <SplitSquareHorizontal className="h-3.5 w-3.5" />
+            </button>
+            <button
               onClick={() => setShowGrid((g) => !g)}
               title="Grade guia / área segura (G)"
               aria-label="Grade guia"
@@ -748,9 +804,9 @@ export function EditorWorkspace({
             </button>
             <button
               onClick={() => setExpandPreview((v) => !v)}
-              title={expandPreview ? 'Mostrar painel lateral' : 'Expandir preview'}
-              aria-label={expandPreview ? 'Mostrar painel lateral' : 'Expandir preview'}
-              className={`hidden h-8 w-8 items-center justify-center rounded-md lg:flex ${
+              title={expandPreview ? 'Mostrar painéis laterais' : 'Expandir preview'}
+              aria-label={expandPreview ? 'Mostrar painéis laterais' : 'Expandir preview'}
+              className={`hidden h-8 w-8 items-center justify-center rounded-md md:flex ${
                 expandPreview
                   ? 'bg-cyan-500/20 text-cyan-300'
                   : 'text-[#9DA7B8] hover:bg-[#1C2230] hover:text-white'
@@ -818,7 +874,10 @@ export function EditorWorkspace({
               </div>
             </div>
           ) : (
-            <div className="relative flex max-h-full max-w-full items-center justify-center">
+            <div
+              ref={compareStageRef}
+              className="relative flex max-h-full max-w-full items-center justify-center"
+            >
               <canvas
                 ref={canvasRef}
                 width={previewW}
@@ -827,9 +886,63 @@ export function EditorWorkspace({
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
                 className={`block max-h-full max-w-full rounded-lg border border-[#222838] bg-black shadow-2xl ${
-                  settings.overlays.length > 0 ? 'cursor-move touch-none' : ''
+                  settings.overlays.length > 0 && !compareMode ? 'cursor-move touch-none' : ''
                 }`}
               />
+              {compareMode && (
+                <>
+                  <canvas
+                    ref={beforeCanvasRef}
+                    width={previewW}
+                    height={previewH}
+                    aria-hidden="true"
+                    style={{ clipPath: `inset(0 ${100 - comparePos}% 0 0)` }}
+                    className="pointer-events-none absolute inset-0 h-full w-full rounded-lg"
+                  />
+                  <div
+                    role="slider"
+                    aria-label="Divisor de comparação antes e depois"
+                    aria-valuemin={5}
+                    aria-valuemax={95}
+                    aria-valuenow={Math.round(comparePos)}
+                    tabIndex={0}
+                    style={{ left: `${comparePos}%` }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft') {
+                        e.stopPropagation();
+                        setComparePos((p) => Math.max(5, p - 5));
+                      } else if (e.key === 'ArrowRight') {
+                        e.stopPropagation();
+                        setComparePos((p) => Math.min(95, p + 5));
+                      }
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setDraggingCompare(true);
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!draggingCompare || !compareStageRef.current) return;
+                      const rect = compareStageRef.current.getBoundingClientRect();
+                      const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                      setComparePos(Math.max(5, Math.min(95, pct)));
+                    }}
+                    onPointerUp={() => setDraggingCompare(false)}
+                    className="absolute inset-y-0 z-10 w-6 -translate-x-1/2 cursor-ew-resize touch-none"
+                  >
+                    <div className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(0,0,0,0.85)]" />
+                    <div className="absolute top-1/2 left-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-[#0B0D12]/90 text-white shadow-lg">
+                      <SplitSquareHorizontal className="h-3.5 w-3.5" />
+                    </div>
+                  </div>
+                  <span className="pointer-events-none absolute top-2.5 left-2.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white uppercase backdrop-blur-sm">
+                    Antes
+                  </span>
+                  <span className="pointer-events-none absolute top-2.5 right-2.5 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-cyan-300 uppercase backdrop-blur-sm">
+                    Depois
+                  </span>
+                </>
+              )}
               {showGrid && (
                 <div
                   aria-hidden="true"
@@ -965,7 +1078,9 @@ export function EditorWorkspace({
           }}
           onSelectClip={(i) => {
             jumpToPhoto(i);
-            if (tab !== 'foto' && window.innerWidth >= 1024 && !expandPreview) setTab('foto');
+            if (!isWideScreen && tab !== 'foto' && window.innerWidth >= 768 && !expandPreview) {
+              setTab('foto');
+            }
           }}
           onReorderPhotos={onReorderPhotos}
           onRemovePhoto={onRemovePhoto}
@@ -981,6 +1096,26 @@ export function EditorWorkspace({
           onTrimVideo={(index, trimStart, trimEnd) => onUpdateClipProps(index, { trimStart, trimEnd })}
         />
       </main>
+
+      {/* Dedicated Right Ajustes Inspector — always visible on xl+ (1280px+) */}
+      {isWideScreen && !expandPreview && (
+        <aside className="flex w-[308px] shrink-0 flex-col border-l border-[#1F2431] bg-[#10131A]">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#1F2431] bg-[#0D1016] px-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
+              <span>Ajustes</span>
+            </div>
+            {photos.length > 0 && (
+              <span className="font-mono text-[10px] tabular-nums text-[#8B95A7]">
+                Clipe {selectedIndex + 1}/{photos.length}
+              </span>
+            )}
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <SidebarPanels tab="foto" {...sharedPanelProps} />
+          </div>
+        </aside>
+      )}
 
       {/* Keyboard Shortcuts Modal */}
       {shortcutsOpen && (

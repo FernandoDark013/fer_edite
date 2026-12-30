@@ -19,11 +19,13 @@ import type {
   CaptionFont,
   CaptionPosition,
   CaptionSize,
+  CropAspectPreset,
   EffectId,
   KenBurnsIntensity,
   LoadedAudioTrack,
   PhotoAdjustments,
   PhotoItem,
+  ProEffectsSettings,
   ProjectSettings,
   StyleVisualOptions,
   TextOverlayItem,
@@ -31,9 +33,10 @@ import type {
   VisualStyle,
   WatermarkCorner,
 } from '../types/editor';
-import { DEFAULT_PHOTO_ADJUSTMENTS } from '../types/editor';
+import { DEFAULT_PHOTO_ADJUSTMENTS, DEFAULT_PRO_EFFECTS } from '../types/editor';
 import {
   ASPECT_RATIO_OPTIONS,
+  CROP_ASPECT_OPTIONS,
   DURATION_PRESETS,
   EFFECT_OPTIONS,
   PALETTES,
@@ -72,6 +75,7 @@ interface SidebarPanelsProps {
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
   onSyncPhotosToAudio: () => void;
+  onSyncPhotosToBeats: () => void;
   selectedOverlayId: string | null;
   onSelectOverlayId: (id: string | null) => void;
 }
@@ -97,6 +101,7 @@ export function SidebarPanels({
   onUploadAudio,
   onRemoveAudio,
   onSyncPhotosToAudio,
+  onSyncPhotosToBeats,
   selectedOverlayId,
   onSelectOverlayId,
 }: SidebarPanelsProps) {
@@ -107,6 +112,12 @@ export function SidebarPanels({
 
   const updateStyleOpt = (patch: Partial<StyleVisualOptions>) => {
     onSettingsChange({ styleOptions: { ...settings.styleOptions, ...patch } });
+  };
+
+  const updateProFx = (patch: Partial<ProEffectsSettings>) => {
+    onSettingsChange({
+      proEffects: { ...(settings.proEffects ?? DEFAULT_PRO_EFFECTS), ...patch },
+    });
   };
 
   const toggleEffect = (id: EffectId) => {
@@ -377,7 +388,7 @@ export function SidebarPanels({
         <section className="space-y-3.5 p-4">
           <div>
             <h2 className="text-xs font-semibold text-[#9DA7B8]">Transição padrão</h2>
-            <div className="mt-2 grid grid-cols-4 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
               {TRANSITION_OPTIONS.map((sec) => (
                 <button
                   key={sec}
@@ -556,13 +567,47 @@ export function SidebarPanels({
                 }
                 className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
               >
-                {TRANSITION_TYPE_OPTIONS.map((tr) => (
-                  <option key={tr.id} value={tr.id}>
-                    {tr.label}
-                  </option>
+                {(['Base', 'Movimento', 'Câmera', 'Criativa'] as const).map((cat) => (
+                  <optgroup key={cat} label={cat}>
+                    {TRANSITION_TYPE_OPTIONS.filter((tr) => tr.category === cat).map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[#9DA7B8]">Duração desta transição</span>
+              <span className="flex items-center gap-2 font-mono tabular-nums text-[#8B95A7]">
+                {(adj.transitionDuration ?? settings.transitionTime).toFixed(2)}s
+                {adj.transitionDuration !== undefined && (
+                  <button
+                    onClick={() => onUpdatePhotoAdjustments(selectedIndex, { transitionDuration: undefined })}
+                    className="font-sans text-[10px] text-cyan-400 hover:text-cyan-300"
+                  >
+                    Padrão
+                  </button>
+                )}
+              </span>
+            </div>
+            <input
+              type="range"
+              className="studio-slider w-full"
+              min={0.15}
+              max={1.5}
+              step={0.05}
+              value={adj.transitionDuration ?? settings.transitionTime}
+              onChange={(e) =>
+                onUpdatePhotoAdjustments(selectedIndex, {
+                  transitionDuration: parseFloat(e.target.value),
+                })
+              }
+            />
           </div>
 
           {photoCount > 1 && (
@@ -776,28 +821,55 @@ export function SidebarPanels({
               <button
                 key={f.id}
                 onClick={() => onUpdatePhotoAdjustments(selectedIndex, { filter: f.id })}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
-                  adj.filter === f.id ? 'bg-[#22293A] text-white' : 'bg-[#141822] text-[#8B95A7] hover:text-white'
+                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
+                  adj.filter === f.id ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/60' : 'bg-[#141822] text-[#8B95A7] hover:text-white'
                 }`}
               >
                 {f.label}
               </button>
             ))}
           </div>
+          {adj.filter !== 'none' && (
+            <div className="space-y-1 pt-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">Intensidade do filtro</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">
+                  {adj.filterIntensity ?? 100}%
+                </span>
+              </div>
+              <input
+                type="range"
+                className="studio-slider w-full"
+                min={0}
+                max={100}
+                value={adj.filterIntensity ?? 100}
+                onChange={(e) =>
+                  onUpdatePhotoAdjustments(selectedIndex, {
+                    filterIntensity: parseInt(e.target.value, 10),
+                  })
+                }
+              />
+            </div>
+          )}
         </section>
 
         <section className="space-y-3 p-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-[#9DA7B8]">Cor avançada</h2>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Ajustes básicos & cor</h2>
             <button
               onClick={() =>
                 onUpdatePhotoAdjustments(selectedIndex, {
                   filter: 'none',
+                  filterIntensity: 100,
                   brightness: 100,
                   contrast: 100,
                   saturation: 100,
+                  vibrance: 0,
                   exposure: 0,
                   temperature: 0,
+                  sharpen: 0,
+                  shadows: 0,
+                  highlights: 0,
                   sepia: 0,
                   hueRotate: 0,
                   blur: 0,
@@ -812,10 +884,14 @@ export function SidebarPanels({
           {(
             [
               ['brightness', 'Brilho', 50, 160, 100, '%'],
-              ['contrast', 'Contraste', 50, 160, 100, '%'],
-              ['saturation', 'Saturação', 0, 200, 100, '%'],
               ['exposure', 'Exposição', -50, 50, 0, ''],
+              ['contrast', 'Contraste', 50, 160, 100, '%'],
+              ['highlights', 'Realces (Highlights)', -50, 50, 0, ''],
+              ['shadows', 'Sombras (Shadows)', -50, 50, 0, ''],
+              ['saturation', 'Saturação', 0, 200, 100, '%'],
+              ['vibrance', 'Vibração', -100, 100, 0, ''],
               ['temperature', 'Temperatura', -50, 50, 0, ''],
+              ['sharpen', 'Nitidez (Sharpen)', 0, 100, 0, '%'],
               ['sepia', 'Sépia', 0, 100, 0, '%'],
               ['hueRotate', 'Matiz (Hue)', -180, 180, 0, '°'],
               ['blur', 'Desfoque', 0, 20, 0, 'px'],
@@ -823,8 +899,13 @@ export function SidebarPanels({
             ] as const
           ).map(([key, label, min, max, fallback, unit]) => {
             const val = adj[key] ?? fallback;
-            const display =
-              (key === 'exposure' || key === 'temperature') && val > 0 ? `+${val}` : `${val}${unit}`;
+            const signed =
+              key === 'exposure' ||
+              key === 'temperature' ||
+              key === 'vibrance' ||
+              key === 'shadows' ||
+              key === 'highlights';
+            const display = signed && val > 0 ? `+${val}${unit}` : `${val}${unit}`;
             return (
               <div key={key} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -857,13 +938,41 @@ export function SidebarPanels({
 
         <section className="space-y-3 p-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-[#9DA7B8]">Enquadramento e câmera</h2>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Cortar (Crop) e enquadramento</h2>
             <button
-              onClick={() => onUpdatePhotoAdjustments(selectedIndex, { cropZoom: 100, panX: 0, panY: 0 })}
+              onClick={() =>
+                onUpdatePhotoAdjustments(selectedIndex, {
+                  cropZoom: 100,
+                  cropAspect: 'free',
+                  panX: 0,
+                  panY: 0,
+                })
+              }
               className="text-[11px] text-cyan-400 hover:text-cyan-300"
             >
               Centralizar
             </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            {CROP_ASPECT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => {
+                  onUpdatePhotoAdjustments(selectedIndex, { cropAspect: opt.id as CropAspectPreset });
+                  if (opt.id === '1:1' || opt.id === '9:16' || opt.id === '16:9') {
+                    onSettingsChange({ aspectRatio: opt.id });
+                  }
+                }}
+                className={`rounded-md py-1 font-mono text-[11px] tabular-nums transition-colors ${
+                  (adj.cropAspect ?? 'free') === opt.id
+                    ? 'bg-[#22293A] text-white'
+                    : 'text-[#8B95A7] hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
           <div className="space-y-1">
@@ -1339,33 +1448,120 @@ export function SidebarPanels({
   }
 
   if (tab === 'efeitos') {
+    const fx = settings.proEffects ?? DEFAULT_PRO_EFFECTS;
     return (
-      <div className="space-y-2 p-4">
-        <h2 className="mb-3 text-xs font-semibold text-[#9DA7B8]">Atmosfera e sobreposições</h2>
-        {EFFECT_OPTIONS.map((eff) => {
-          const checked =
-            settings.effects.includes(eff.id) ||
-            (eff.id === 'particles' && settings.showParticles) ||
-            (eff.id === 'ghosts' && settings.showGhosts);
-          return (
-            <label
-              key={eff.id}
-              className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-xs transition-colors ${
-                checked
-                  ? 'border-cyan-400/50 bg-[#182030] text-white'
-                  : 'border-[#202634] bg-[#131722] text-[#A8B1C2] hover:border-[#323B52]'
-              }`}
+      <div className="divide-y divide-[#1C212D]">
+        <section className="space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Efeitos profissionais</h2>
+            <button
+              onClick={() => {
+                updateProFx({ ...DEFAULT_PRO_EFFECTS });
+                updateStyleOpt({ vignette: 0 });
+              }}
+              className="text-[11px] text-cyan-400 hover:text-cyan-300"
             >
-              <span>{eff.label}</span>
+              Zerar
+            </button>
+          </div>
+
+          {/* Vignette synced to styleOptions.vignette */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#C6CEDB]">Vinheta</span>
+              <span className="font-mono tabular-nums text-[#8B95A7]">
+                {settings.styleOptions.vignette}%
+              </span>
+            </div>
+            <input
+              type="range"
+              className="studio-slider w-full"
+              min={0}
+              max={80}
+              value={settings.styleOptions.vignette}
+              onChange={(e) => updateStyleOpt({ vignette: parseInt(e.target.value, 10) })}
+            />
+          </div>
+
+          {(
+            [
+              ['portraitBlur', 'Desfoque de fundo (Retrato)'],
+              ['tiltShift', 'Tilt-Shift (Miniatura)'],
+              ['glow', 'Glow / Bloom'],
+              ['grain', 'Grão / Ruído de filme'],
+              ['duotone', 'Duotone'],
+              ['chromatic', 'Glitch / Aberração cromática'],
+              ['pixelate', 'Pixelizar'],
+              ['posterize', 'Posterizar'],
+            ] as const
+          ).map(([key, label]) => (
+            <div key={key} className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#C6CEDB]">{label}</span>
+                <span className="font-mono tabular-nums text-[#8B95A7]">{fx[key]}%</span>
+              </div>
               <input
-                type="checkbox"
-                checked={checked}
-                onChange={() => toggleEffect(eff.id)}
-                className="h-4 w-4 accent-cyan-400"
+                type="range"
+                className="studio-slider w-full"
+                min={0}
+                max={100}
+                value={fx[key]}
+                onChange={(e) => updateProFx({ [key]: parseInt(e.target.value, 10) })}
               />
-            </label>
-          );
-        })}
+            </div>
+          ))}
+
+          {fx.duotone > 0 && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                <span>Sombras</span>
+                <input
+                  type="color"
+                  value={fx.duotoneDark}
+                  onChange={(e) => updateProFx({ duotoneDark: e.target.value })}
+                  className="h-5 w-8 cursor-pointer bg-transparent"
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                <span>Luzes</span>
+                <input
+                  type="color"
+                  value={fx.duotoneLight}
+                  onChange={(e) => updateProFx({ duotoneLight: e.target.value })}
+                  className="h-5 w-8 cursor-pointer bg-transparent"
+                />
+              </label>
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-2 p-4">
+          <h2 className="mb-2 text-xs font-semibold text-[#9DA7B8]">Atmosfera e sobreposições</h2>
+          {EFFECT_OPTIONS.map((eff) => {
+            const checked =
+              settings.effects.includes(eff.id) ||
+              (eff.id === 'particles' && settings.showParticles) ||
+              (eff.id === 'ghosts' && settings.showGhosts);
+            return (
+              <label
+                key={eff.id}
+                className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-xs transition-colors ${
+                  checked
+                    ? 'border-cyan-400/50 bg-[#182030] text-white'
+                    : 'border-[#202634] bg-[#131722] text-[#A8B1C2] hover:border-[#323B52]'
+                }`}
+              >
+                <span>{eff.label}</span>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleEffect(eff.id)}
+                  className="h-4 w-4 accent-cyan-400"
+                />
+              </label>
+            );
+          })}
+        </section>
       </div>
     );
   }
@@ -1531,13 +1727,22 @@ export function SidebarPanels({
             </div>
           </div>
 
-          <button
-            onClick={onSyncPhotosToAudio}
-            disabled={photoCount === 0}
-            className="w-full rounded-lg bg-[#22293A] py-2 text-xs font-medium text-white transition-colors hover:bg-[#2C354C] disabled:opacity-45"
-          >
-            Sincronizar fotos com a música
-          </button>
+          <div className="space-y-2">
+            <button
+              onClick={onSyncPhotosToBeats}
+              disabled={photoCount === 0}
+              className="w-full rounded-lg bg-cyan-500/90 py-2 text-xs font-semibold text-[#071016] transition-colors hover:bg-cyan-400 disabled:opacity-45"
+            >
+              Sincronizar cortes com a batida
+            </button>
+            <button
+              onClick={onSyncPhotosToAudio}
+              disabled={photoCount === 0}
+              className="w-full rounded-lg bg-[#22293A] py-2 text-xs font-medium text-white transition-colors hover:bg-[#2C354C] disabled:opacity-45"
+            >
+              Distribuir fotos igualmente
+            </button>
+          </div>
         </div>
       )}
     </div>

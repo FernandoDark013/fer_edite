@@ -1,9 +1,11 @@
-import { AlertTriangle, CheckCircle2, Download, Loader2, X } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, CheckCircle2, Download, Image as ImageIcon, Loader2, Film, X } from 'lucide-react';
 import type {
   AspectRatio,
   ExportConfig,
   ExportFormat,
   ExportProgress,
+  ImageExportFormat,
   ResolutionPreset,
 } from '../types/editor';
 import { getCanvasDimensions } from '../lib/palettes';
@@ -25,6 +27,11 @@ interface ExportModalProps {
   progress: ExportProgress;
   onStartExport: () => void;
   onCancelExport: () => void;
+  onExportImage: (opts: {
+    format: ImageExportFormat;
+    resolution: ResolutionPreset;
+    quality: number;
+  }) => void;
 }
 
 export function ExportModal({
@@ -39,7 +46,13 @@ export function ExportModal({
   progress,
   onStartExport,
   onCancelExport,
+  onExportImage,
 }: ExportModalProps) {
+  const [exportTab, setExportTab] = useState<'video' | 'image'>('video');
+  const [imgFormat, setImgFormat] = useState<ImageExportFormat>('png');
+  const [imgRes, setImgRes] = useState<ResolutionPreset>('1080p');
+  const [imgQuality, setImgQuality] = useState(92);
+
   if (!open) return null;
 
   const mp4Ok = isMp4ExportSupported();
@@ -95,7 +108,119 @@ export function ExportModal({
         </div>
 
         {!isBusy && progress.status !== 'done' && (
-          <div className="mt-6 space-y-5">
+          <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
+            <button
+              onClick={() => setExportTab('video')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                exportTab === 'video' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+              }`}
+            >
+              <Film className="h-3.5 w-3.5" />
+              Vídeo (MP4/WebM)
+            </button>
+            <button
+              onClick={() => setExportTab('image')}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
+                exportTab === 'image' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+              }`}
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Foto (PNG/JPG)
+            </button>
+          </div>
+        )}
+
+        {!isBusy && progress.status !== 'done' && exportTab === 'image' && (
+          <div className="mt-5 space-y-5">
+            <div>
+              <label className="text-xs font-medium text-[#9DA7B8]">Formato da imagem</label>
+              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
+                <button
+                  onClick={() => setImgFormat('png')}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    imgFormat === 'png' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  PNG (Sem perda)
+                </button>
+                <button
+                  onClick={() => setImgFormat('jpeg')}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    imgFormat === 'jpeg' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  JPG (Compacto)
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-[#9DA7B8]">Resolução</label>
+              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
+                <button
+                  onClick={() => setImgRes('720p')}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    imgRes === '720p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  720p
+                </button>
+                <button
+                  onClick={() => setImgRes('1080p')}
+                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                    imgRes === '1080p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+                  }`}
+                >
+                  1080p Full HD
+                </button>
+              </div>
+            </div>
+
+            {imgFormat === 'jpeg' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#9DA7B8]">Qualidade JPG</span>
+                  <span className="font-mono tabular-nums text-white">{imgQuality}%</span>
+                </div>
+                <input
+                  type="range"
+                  className="studio-slider w-full"
+                  min={20}
+                  max={100}
+                  value={imgQuality}
+                  onChange={(e) => setImgQuality(parseInt(e.target.value, 10))}
+                />
+              </div>
+            )}
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                onClick={onClose}
+                className="flex-1 rounded-lg bg-[#1A1F2B] px-4 py-2.5 text-sm font-medium text-[#C6CEDB] transition-colors hover:bg-[#242B3B]"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => {
+                  onExportImage({
+                    format: imgFormat,
+                    resolution: imgRes,
+                    quality: imgQuality / 100,
+                  });
+                  onClose();
+                }}
+                disabled={photoCount === 0}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-45"
+              >
+                <Download className="h-4 w-4" />
+                Baixar {imgFormat === 'jpeg' ? 'JPG' : 'PNG'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isBusy && progress.status !== 'done' && exportTab === 'video' && (
+          <div className="mt-5 space-y-5">
             <div>
               <label className="text-xs font-medium text-[#9DA7B8]">Formato de arquivo</label>
               <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">

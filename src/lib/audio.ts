@@ -232,3 +232,60 @@ export async function renderMixedProjectAudio(
 
   return offline.startRendering();
 }
+
+/**
+ * Analyzes an AudioBuffer to detect rhythmic beat / energy onset timestamps
+ * (within [trimStart, trimEnd]) so slideshow cuts can snap cleanly to the music beat.
+ */
+export function detectAudioBeatTimestamps(
+  track: LoadedAudioTrack,
+  trimStart: number,
+  trimEnd: number,
+  minSpacingSec = 0.65
+): number[] {
+  const buf = track.buffer;
+  const sr = buf.sampleRate;
+  const ch = buf.getChannelData(0);
+  const startSec = Math.max(0, Math.min(trimStart, track.duration - 0.5));
+  const endSec = trimEnd > startSec ? Math.min(trimEnd, track.duration) : track.duration;
+  const startSample = Math.floor(startSec * sr);
+  const endSample = Math.min(ch.length, Math.floor(endSec * sr));
+
+  const hopSize = Math.max(256, Math.floor(sr * 0.04)); // 40ms windows
+  const energies: number[] = [];
+  for (let s = startSample; s + hopSize < endSample; s += hopSize) {
+    let sum = 0;
+    for (let i = 0; i < hopSize; i += 4) {
+      const v = ch[s + i];
+      sum += v * v;
+    }
+    energies.push(Math.sqrt(sum / Math.max(1, hopSize / 4)));
+  }
+
+  if (energies.length < 4) return [];
+
+  // Positive energy flux (onset curve)
+  const flux: number[] = [0];
+  let meanFlux = 0;
+  for (let i = 1; i < energies.length; i++) {
+    const diff = Math.max(0, energies[i] - energies[i - 1]);
+    flux.push(diff);
+    meanFlux += diff;
+  }
+  meanFlux /= Math.max(1, flux.length);
+  const threshold = Math.max(0.015, meanFlux * 1.45);
+
+  const beats: number[] = [];
+  let lastBeat = -999;
+  for (let i = 1; i < flux.length - 1; i++) {
+    const val = flux[i];
+    if (val > threshold && val >= flux[i - 1] && val >= flux[i + 1]) {
+      const t = (i * hopSize) / sr;
+      if (t - lastBeat >= minSpacingSec && t > 0.35) {
+        beats.push(t);
+        lastBeat = t;
+      }
+    }
+  }
+  return beats;
+}
