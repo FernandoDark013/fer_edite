@@ -21,6 +21,7 @@ import {
   splitMediaItemAtLocalTime,
 } from './lib/media';
 import { DEFAULT_SETTINGS } from './lib/palettes';
+import { clearLastProject, loadLastProject, saveLastProject } from './lib/projectStorage';
 import { getClipTimeRange, getTotalDuration } from './lib/timeline';
 import {
   DEFAULT_PRO_EFFECTS,
@@ -73,9 +74,13 @@ export default function App() {
   const [audioTrack, setAudioTrack] = useState<LoadedAudioTrack | null>(null);
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [watermarkImage, setWatermarkImage] = useState<HTMLImageElement | null>(null);
+  const [introImage, setIntroImage] = useState<HTMLImageElement | null>(null);
+  const [outroImage, setOutroImage] = useState<HTMLImageElement | null>(null);
 
   const [past, setPast] = useState<HistorySnapshot[]>([]);
   const [future, setFuture] = useState<HistorySnapshot[]>([]);
+  const autosaveReadyRef = useRef(false);
+  const autosaveTimerRef = useRef<number | null>(null);
 
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' | 'ok' } | null>(
     null
@@ -151,6 +156,8 @@ export default function App() {
     try {
       const slim: ProjectSettings = {
         ...settings,
+        intro: { ...settings.intro, imageUrl: undefined },
+        outroImageUrl: undefined,
         background: { ...settings.background, imageUrl: undefined },
         watermark: { ...settings.watermark, imageUrl: undefined },
       };
@@ -160,7 +167,7 @@ export default function App() {
     }
   }, [settings]);
 
-  // Keep decoded background/watermark HTMLImageElements in sync
+  // Keep decoded background/watermark/intro/outro HTMLImageElements in sync
   useEffect(() => {
     if (!settings.background.imageUrl) {
       setBgImage(null);
@@ -182,14 +189,79 @@ export default function App() {
   }, [settings.watermark.imageUrl]);
 
   useEffect(() => {
+    if (!settings.intro.imageUrl) {
+      setIntroImage(null);
+      return;
+    }
+    loadImageElement(settings.intro.imageUrl, 'intro')
+      .then(setIntroImage)
+      .catch(() => setIntroImage(null));
+  }, [settings.intro.imageUrl]);
+
+  useEffect(() => {
+    if (!settings.outroImageUrl) {
+      setOutroImage(null);
+      return;
+    }
+    loadImageElement(settings.outroImageUrl, 'outro')
+      .then(setOutroImage)
+      .catch(() => setOutroImage(null));
+  }, [settings.outroImageUrl]);
+
+  useEffect(() => {
     return () => {
       photosRef.current.forEach(revokePhotoUrls);
     };
   }, []);
 
+  // Automatically restore the last saved project (photos, edits, intro/outro images, settings) on startup
+  useEffect(() => {
+    let active = true;
+    loadLastProject()
+      .then((restored) => {
+        if (!active) return;
+        if (restored && restored.photos.length > 0 && photosRef.current.length === 0) {
+          setPhotos(restored.photos);
+          setSelectedIndex(restored.selectedIndex);
+          if (restored.settings) {
+            setSettings((prev) => ({
+              ...prev,
+              ...restored.settings,
+              styleOptions: { ...prev.styleOptions, ...(restored.settings.styleOptions ?? {}) },
+              proEffects: { ...DEFAULT_PRO_EFFECTS, ...(restored.settings.proEffects ?? {}) },
+              captionStyle: { ...prev.captionStyle, ...(restored.settings.captionStyle ?? {}) },
+              intro: { ...prev.intro, ...(restored.settings.intro ?? {}) },
+              background: { ...prev.background, ...(restored.settings.background ?? {}) },
+              watermark: { ...prev.watermark, ...(restored.settings.watermark ?? {}) },
+              audio: { ...prev.audio, ...(restored.settings.audio ?? {}) },
+            }));
+          }
+          showToast(`Último projeto restaurado (${restored.photos.length} mídia(s)).`, 'ok');
+        }
+      })
+      .finally(() => {
+        if (active) autosaveReadyRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Debounced autosave of the full last project into IndexedDB (100% local/client-side)
+  useEffect(() => {
+    if (!autosaveReadyRef.current || photos.length === 0) return;
+    if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
+    autosaveTimerRef.current = window.setTimeout(() => {
+      void saveLastProject(photos, settings, selectedIndex);
+    }, 1000);
+    return () => {
+      if (autosaveTimerRef.current !== null) window.clearTimeout(autosaveTimerRef.current);
+    };
+  }, [photos, settings, selectedIndex]);
+
   const renderAssets = useMemo(
-    () => ({ bgImage, watermarkImage, audioTrack }),
-    [bgImage, watermarkImage, audioTrack]
+    () => ({ bgImage, watermarkImage, introImage, outroImage, audioTrack }),
+    [bgImage, watermarkImage, introImage, outroImage, audioTrack]
   );
 
   const handleSettingsChange = useCallback(
@@ -433,6 +505,32 @@ export default function App() {
     [photos, settings, pushHistory, showToast]
   );
 
+  const handleApplyFitToAll = useCallback(
+    (index: number) => {
+      const src = photos[index];
+      if (!src || photos.length < 2) return;
+      const { fitMode, focalPoint } = src.adjustments;
+      pushHistory(settings, photos);
+      setPhotos((prev) =>
+        prev.map((item) => ({
+          ...item,
+          adjustments: {
+            ...item.adjustments,
+            fitMode,
+            focalPoint,
+          },
+        }))
+      );
+      showToast(
+        fitMode === 'blur-bg'
+          ? 'Enquadramento "Inteira (blur)" aplicado a todos os clipes.'
+          : 'Enquadramento "Preencher" aplicado a todos os clipes.',
+        'ok'
+      );
+    },
+    [photos, settings, pushHistory, showToast]
+  );
+
   const handleApplyTransitionToAll = useCallback(
     (index: number) => {
       const src = photos[index];
@@ -467,7 +565,8 @@ export default function App() {
     pushHistory(settings, photos);
     setPhotos([]);
     setSelectedIndex(0);
-    showToast('Timeline limpa.', 'info');
+    void clearLastProject();
+    showToast('Timeline limpa e projeto salvo removido.', 'info');
   }, [pushHistory, settings, photos, showToast]);
 
   const handleUploadBgImage = useCallback(
@@ -494,6 +593,53 @@ export default function App() {
       }
     },
     [settings.watermark, handleSettingsChange, showToast]
+  );
+
+  const handleUploadIntroImage = useCallback(
+    async (file: File) => {
+      try {
+        const dataUrl = await fileToDataUrl(file, 1440);
+        handleSettingsChange({
+          intro: {
+            ...settings.intro,
+            enabled: true,
+            imageUrl: dataUrl,
+            imageFit: settings.intro.imageFit ?? 'cover',
+            imageOpacity: settings.intro.imageOpacity ?? 100,
+            showTextOverImage: settings.intro.showTextOverImage ?? true,
+          },
+        });
+        showToast('Imagem da intro aplicada.', 'ok');
+      } catch {
+        showToast('Falha ao carregar imagem da intro.', 'error');
+      }
+    },
+    [settings.intro, handleSettingsChange, showToast]
+  );
+
+  const handleUploadOutroImage = useCallback(
+    async (file: File) => {
+      try {
+        const dataUrl = await fileToDataUrl(file, 1440);
+        handleSettingsChange({
+          showOutro: true,
+          outroImageUrl: dataUrl,
+          outroImageFit: settings.outroImageFit ?? 'cover',
+          outroImageOpacity: settings.outroImageOpacity ?? 100,
+          outroShowTextOverImage: settings.outroShowTextOverImage ?? true,
+        });
+        showToast('Imagem final aplicada.', 'ok');
+      } catch {
+        showToast('Falha ao carregar imagem final.', 'error');
+      }
+    },
+    [
+      settings.outroImageFit,
+      settings.outroImageOpacity,
+      settings.outroShowTextOverImage,
+      handleSettingsChange,
+      showToast,
+    ]
   );
 
   const handleUploadAudio = useCallback(
@@ -729,6 +875,7 @@ export default function App() {
         onUpdatePhotoAdjustments={handleUpdatePhotoAdjustments}
         onUpdateClipProps={handleUpdateClipProps}
         onApplyColorToAll={handleApplyColorToAll}
+        onApplyFitToAll={handleApplyFitToAll}
         onApplyTransitionToAll={handleApplyTransitionToAll}
         onSplitClipAtTime={handleSplitClipAtTime}
         onDuplicatePhoto={handleDuplicatePhoto}
@@ -738,6 +885,8 @@ export default function App() {
         onClearAll={handleClearAll}
         onUploadBgImage={handleUploadBgImage}
         onUploadWatermark={handleUploadWatermark}
+        onUploadIntroImage={handleUploadIntroImage}
+        onUploadOutroImage={handleUploadOutroImage}
         onUploadAudio={handleUploadAudio}
         onRemoveAudio={handleRemoveAudio}
         onSyncPhotosToAudio={handleSyncPhotosToAudio}

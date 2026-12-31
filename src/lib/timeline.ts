@@ -12,7 +12,7 @@ export function getPhotoHoldTime(photo: PhotoItem | undefined, settings: Project
     const rawEnd =
       typeof photo.trimEnd === 'number' && photo.trimEnd > start ? photo.trimEnd : srcDur;
     const end = Math.max(start + 0.3, Math.min(rawEnd, srcDur));
-    const speed = Math.max(0.25, Math.min(4, photo.playbackSpeed ?? 1));
+    const speed = Math.max(0.25, Math.min(5, photo.playbackSpeed ?? 1));
     return Math.max(0.3, (end - start) / speed);
   }
   const override = photo?.durationOverride;
@@ -31,12 +31,12 @@ export function getClipSourceTime(photo: PhotoItem, timeInClip: number): number 
   const rawEnd =
     typeof photo.trimEnd === 'number' && photo.trimEnd > start ? photo.trimEnd : srcDur;
   const end = Math.max(start + 0.1, Math.min(rawEnd, srcDur));
-  const speed = Math.max(0.25, Math.min(4, photo.playbackSpeed ?? 1));
+  const speed = Math.max(0.25, Math.min(5, photo.playbackSpeed ?? 1));
   return Math.max(start, Math.min(end - 0.02, start + Math.max(0, timeInClip) * speed));
 }
 
 export function getIntroDuration(settings: ProjectSettings): number {
-  return settings.intro.enabled ? Math.max(0.8, Math.min(5, settings.intro.duration)) : 0;
+  return settings.intro.enabled ? Math.max(0.3, Math.min(15, settings.intro.duration)) : 0;
 }
 
 export function getOutroDuration(settings: ProjectSettings): number {

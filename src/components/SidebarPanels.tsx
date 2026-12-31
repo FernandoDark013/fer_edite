@@ -39,14 +39,17 @@ import type {
 } from '../types/editor';
 import { DEFAULT_PHOTO_ADJUSTMENTS, DEFAULT_PRO_EFFECTS } from '../types/editor';
 import {
+  ANIMATED_BG_OPTIONS,
   ASPECT_RATIO_OPTIONS,
   CROP_ASPECT_OPTIONS,
   DURATION_PRESETS,
   EFFECT_OPTIONS,
+  GRADIENT_BG_PRESETS,
   MOTION_PRESET_OPTIONS,
   PALETTES,
   PHOTO_FILTERS,
   QUICK_EMOJIS,
+  SOLID_BG_PRESETS,
   STYLE_CATEGORIES,
   STYLE_OPTIONS,
   type StyleCategory,
@@ -93,11 +96,14 @@ interface SidebarPanelsProps {
   onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
   onUpdateClipProps: (index: number, patch: Partial<PhotoItem>) => void;
   onApplyColorToAll: (index: number) => void;
+  onApplyFitToAll: (index: number) => void;
   onApplyTransitionToAll: (index: number) => void;
   onSplitClipAtPlayhead: () => void;
   onDuplicatePhoto: (index: number) => void;
   onUploadBgImage: (file: File) => void;
   onUploadWatermark: (file: File) => void;
+  onUploadIntroImage: (file: File) => void;
+  onUploadOutroImage: (file: File) => void;
   audioTrack: LoadedAudioTrack | null;
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
@@ -119,11 +125,14 @@ export function SidebarPanels({
   onUpdatePhotoAdjustments,
   onUpdateClipProps,
   onApplyColorToAll,
+  onApplyFitToAll,
   onApplyTransitionToAll,
   onSplitClipAtPlayhead,
   onDuplicatePhoto,
   onUploadBgImage,
   onUploadWatermark,
+  onUploadIntroImage,
+  onUploadOutroImage,
   audioTrack,
   onUploadAudio,
   onRemoveAudio,
@@ -134,6 +143,8 @@ export function SidebarPanels({
 }: SidebarPanelsProps) {
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const introImgInputRef = useRef<HTMLInputElement | null>(null);
+  const outroImgInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const [styleCategory, setStyleCategory] = useState<StyleCategory>('todos');
   const [savedPresets, setSavedPresets] = useState<UserLookPreset[]>(loadSavedLookPresets);
@@ -481,19 +492,20 @@ export function SidebarPanels({
 
         <section className="space-y-3 p-4">
           <h2 className="text-xs font-semibold text-[#9DA7B8]">Fundo do vídeo</h2>
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#0B0D12] p-1">
+          <div className="grid grid-cols-5 gap-1 rounded-lg bg-[#0B0D12] p-1">
             {(
               [
                 ['palette', 'Paleta'],
                 ['solid', 'Cor'],
                 ['gradient', 'Degradê'],
+                ['animated', 'Animado'],
                 ['image', 'Imagem'],
               ] as const
             ).map(([mode, label]) => (
               <button
                 key={mode}
                 onClick={() => onSettingsChange({ background: { ...settings.background, mode } })}
-                className={`rounded-md py-1.5 text-[11px] font-medium transition-colors ${
+                className={`rounded-md py-1.5 text-[10px] font-medium transition-colors ${
                   settings.background.mode === mode ? 'bg-[#22293A] text-white' : 'text-[#8B95A7] hover:text-white'
                 }`}
               >
@@ -503,43 +515,118 @@ export function SidebarPanels({
           </div>
 
           {settings.background.mode === 'solid' && (
-            <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
-              <span>Cor sólida</span>
-              <input
-                type="color"
-                value={settings.background.solidColor}
-                onChange={(e) =>
-                  onSettingsChange({ background: { ...settings.background, solidColor: e.target.value } })
-                }
-                className="h-7 w-12 cursor-pointer rounded border border-[#2C3446] bg-transparent"
-              />
-            </label>
+            <div className="space-y-2.5">
+              <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
+                <span>Cor personalizada</span>
+                <input
+                  type="color"
+                  value={settings.background.solidColor}
+                  onChange={(e) =>
+                    onSettingsChange({ background: { ...settings.background, solidColor: e.target.value } })
+                  }
+                  className="h-7 w-12 cursor-pointer rounded border border-[#2C3446] bg-transparent"
+                />
+              </label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {SOLID_BG_PRESETS.map((hex) => (
+                  <button
+                    key={hex}
+                    onClick={() =>
+                      onSettingsChange({ background: { ...settings.background, solidColor: hex } })
+                    }
+                    title={hex}
+                    aria-label={`Cor de fundo ${hex}`}
+                    className={`h-7 rounded-md border transition-transform hover:scale-105 ${
+                      settings.background.solidColor.toLowerCase() === hex.toLowerCase()
+                        ? 'border-cyan-400 ring-1 ring-cyan-400/50'
+                        : 'border-[#2C3446]'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+            </div>
           )}
 
           {settings.background.mode === 'gradient' && (
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
-                <span>Topo</span>
-                <input
-                  type="color"
-                  value={settings.background.gradientStart}
-                  onChange={(e) =>
-                    onSettingsChange({ background: { ...settings.background, gradientStart: e.target.value } })
-                  }
-                  className="h-6 w-8 cursor-pointer bg-transparent"
-                />
-              </label>
-              <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
-                <span>Base</span>
-                <input
-                  type="color"
-                  value={settings.background.gradientEnd}
-                  onChange={(e) =>
-                    onSettingsChange({ background: { ...settings.background, gradientEnd: e.target.value } })
-                  }
-                  className="h-6 w-8 cursor-pointer bg-transparent"
-                />
-              </label>
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                  <span>Topo</span>
+                  <input
+                    type="color"
+                    value={settings.background.gradientStart}
+                    onChange={(e) =>
+                      onSettingsChange({ background: { ...settings.background, gradientStart: e.target.value } })
+                    }
+                    className="h-6 w-8 cursor-pointer bg-transparent"
+                  />
+                </label>
+                <label className="flex items-center justify-between rounded-md bg-[#141822] px-2 py-1.5 text-[11px] text-[#C6CEDB]">
+                  <span>Base</span>
+                  <input
+                    type="color"
+                    value={settings.background.gradientEnd}
+                    onChange={(e) =>
+                      onSettingsChange({ background: { ...settings.background, gradientEnd: e.target.value } })
+                    }
+                    className="h-6 w-8 cursor-pointer bg-transparent"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {GRADIENT_BG_PRESETS.map((g) => (
+                  <button
+                    key={g.label}
+                    onClick={() =>
+                      onSettingsChange({
+                        background: {
+                          ...settings.background,
+                          gradientStart: g.start,
+                          gradientEnd: g.end,
+                        },
+                      })
+                    }
+                    className="group flex flex-col gap-1 rounded-md border border-[#232836] bg-[#141822] p-1 text-center hover:border-cyan-400/60"
+                  >
+                    <span
+                      className="block h-5 w-full rounded-sm"
+                      style={{ background: `linear-gradient(135deg, ${g.start}, ${g.end})` }}
+                    />
+                    <span className="text-[9px] text-[#9DA7B8] group-hover:text-white">{g.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {settings.background.mode === 'animated' && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {ANIMATED_BG_OPTIONS.map((opt) => {
+                const active = (settings.background.animatedStyle ?? 'aurora') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    onClick={() =>
+                      onSettingsChange({
+                        background: { ...settings.background, animatedStyle: opt.id },
+                      })
+                    }
+                    className={`flex flex-col gap-1 rounded-lg border p-1.5 text-left transition-colors ${
+                      active
+                        ? 'border-cyan-400 bg-[#182131] text-white'
+                        : 'border-[#232836] bg-[#141822] text-[#9DA7B8] hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="block h-6 w-full rounded-sm"
+                      style={{ background: opt.preview }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate text-[10px] font-medium">{opt.label}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -1298,7 +1385,7 @@ export function SidebarPanels({
                 adj.fitMode === 'blur-bg' ? 'bg-[#22293A] text-white' : 'text-[#8B95A7]'
               }`}
             >
-              Fundo blur
+              Inteira (blur)
             </button>
           </div>
 
@@ -1322,6 +1409,15 @@ export function SidebarPanels({
                 </button>
               ))}
             </div>
+          )}
+
+          {photoCount > 1 && (
+            <button
+              onClick={() => onApplyFitToAll(selectedIndex)}
+              className="w-full rounded-md border border-[#252B3A] bg-[#141822] py-1.5 text-[11px] font-medium text-[#C6CEDB] transition-colors hover:border-cyan-400/60 hover:text-white"
+            >
+              Aplicar enquadramento a todos os clipes
+            </button>
           )}
 
           <div className="grid grid-cols-2 gap-2">
@@ -1528,8 +1624,32 @@ export function SidebarPanels({
 
         <section className="space-y-3 p-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-[#9DA7B8]">Intro e Outro</h2>
+            <h2 className="text-xs font-semibold text-[#9DA7B8]">Intro e Outro (Imagens e textos)</h2>
           </div>
+
+          <input
+            ref={introImgInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) onUploadIntroImage(f);
+            }}
+          />
+          <input
+            ref={outroImgInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) onUploadOutroImage(f);
+            }}
+          />
+
           <label className="flex items-center justify-between text-xs text-[#C6CEDB]">
             <span>Cartão de abertura (Intro)</span>
             <input
@@ -1540,7 +1660,157 @@ export function SidebarPanels({
             />
           </label>
           {settings.intro.enabled && (
-            <div className="space-y-2">
+            <div className="space-y-2.5 rounded-lg border border-[#222836] bg-[#131722] p-2.5">
+              <div className="flex items-center gap-2">
+                {settings.intro.imageUrl ? (
+                  <img
+                    src={settings.intro.imageUrl}
+                    alt="Prévia da intro"
+                    className="h-10 w-10 shrink-0 rounded-md border border-[#2A3244] object-cover"
+                  />
+                ) : null}
+                <button
+                  onClick={() => introImgInputRef.current?.click()}
+                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-[#283142] bg-[#0B0D12] px-2.5 py-1.5 text-[11px] font-medium text-[#D8DEE9] hover:border-cyan-400/60 hover:text-white"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {settings.intro.imageUrl ? 'Trocar imagem da intro' : 'Escolher imagem da intro'}
+                  </span>
+                </button>
+                {settings.intro.imageUrl && (
+                  <button
+                    onClick={() =>
+                      onSettingsChange({ intro: { ...settings.intro, imageUrl: undefined } })
+                    }
+                    title="Remover imagem da intro"
+                    aria-label="Remover imagem da intro"
+                    className="shrink-0 rounded-md p-1.5 text-[#8B95A7] hover:bg-[#1E2433] hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {settings.intro.imageUrl && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 rounded-md bg-[#0B0D12] p-0.5">
+                    {(
+                      [
+                        ['cover', 'Preencher'],
+                        ['contain', 'Inteira'],
+                      ] as const
+                    ).map(([fit, label]) => (
+                      <button
+                        key={fit}
+                        onClick={() =>
+                          onSettingsChange({ intro: { ...settings.intro, imageFit: fit } })
+                        }
+                        className={`rounded py-1 text-[10px] font-medium ${
+                          (settings.intro.imageFit ?? 'cover') === fit
+                            ? 'bg-[#22293A] text-white'
+                            : 'text-[#8B95A7]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#C6CEDB]">Opacidade da imagem</span>
+                      <span className="font-mono tabular-nums text-[#8B95A7]">
+                        {settings.intro.imageOpacity ?? 100}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      className="studio-slider w-full"
+                      min={10}
+                      max={100}
+                      value={settings.intro.imageOpacity ?? 100}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          intro: { ...settings.intro, imageOpacity: parseInt(e.target.value, 10) },
+                        })
+                      }
+                    />
+                  </div>
+                  <label className="flex items-center justify-between text-[11px] text-[#C6CEDB]">
+                    <span>Mostrar texto sobre a imagem</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.intro.showTextOverImage ?? true}
+                      onChange={(e) =>
+                        onSettingsChange({
+                          intro: { ...settings.intro, showTextOverImage: e.target.checked },
+                        })
+                      }
+                      className="h-3.5 w-3.5 accent-cyan-400"
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#C6CEDB]">Duração da intro</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0.3}
+                      max={15}
+                      step={0.1}
+                      value={Number(settings.intro.duration.toFixed(1))}
+                      onChange={(e) => {
+                        const raw = parseFloat(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        onSettingsChange({
+                          intro: {
+                            ...settings.intro,
+                            duration: Math.max(0.3, Math.min(15, Math.round(raw * 10) / 10)),
+                          },
+                        });
+                      }}
+                      className="w-14 rounded border border-[#252B3A] bg-[#0B0D12] px-1.5 py-0.5 text-right font-mono text-[11px] tabular-nums text-white outline-none focus:border-cyan-400"
+                    />
+                    <span className="font-mono text-[10px] text-[#8B95A7]">s</span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  className="studio-slider w-full"
+                  min={0.3}
+                  max={15}
+                  step={0.1}
+                  value={Math.max(0.3, Math.min(15, settings.intro.duration))}
+                  onChange={(e) =>
+                    onSettingsChange({
+                      intro: { ...settings.intro, duration: parseFloat(e.target.value) },
+                    })
+                  }
+                />
+                <div className="grid grid-cols-6 gap-1">
+                  {[1, 2, 3, 5, 8, 10].map((sec) => (
+                    <button
+                      key={sec}
+                      onClick={() =>
+                        onSettingsChange({
+                          intro: { ...settings.intro, duration: sec },
+                        })
+                      }
+                      className={`rounded py-1 font-mono text-[10px] tabular-nums transition-colors ${
+                        Math.abs(settings.intro.duration - sec) < 0.05
+                          ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/50'
+                          : 'bg-[#0B0D12] text-[#8B95A7] hover:text-white'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <input
                 type="text"
                 maxLength={32}
@@ -1570,14 +1840,119 @@ export function SidebarPanels({
             />
           </label>
           {settings.showOutro && (
-            <input
-              type="text"
-              maxLength={28}
-              value={settings.outroAuthor}
-              onChange={(e) => onSettingsChange({ outroAuthor: e.target.value })}
-              placeholder="Crédito final"
-              className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white"
-            />
+            <div className="space-y-2.5 rounded-lg border border-[#222836] bg-[#131722] p-2.5">
+              <div className="flex items-center gap-2">
+                {settings.outroImageUrl ? (
+                  <img
+                    src={settings.outroImageUrl}
+                    alt="Prévia da imagem final"
+                    className="h-10 w-10 shrink-0 rounded-md border border-[#2A3244] object-cover"
+                  />
+                ) : null}
+                <button
+                  onClick={() => outroImgInputRef.current?.click()}
+                  className="inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md border border-[#283142] bg-[#0B0D12] px-2.5 py-1.5 text-[11px] font-medium text-[#D8DEE9] hover:border-cyan-400/60 hover:text-white"
+                >
+                  <Upload className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {settings.outroImageUrl ? 'Trocar imagem final' : 'Escolher imagem final'}
+                  </span>
+                </button>
+                {settings.outroImageUrl && (
+                  <button
+                    onClick={() => onSettingsChange({ outroImageUrl: undefined })}
+                    title="Remover imagem final"
+                    aria-label="Remover imagem final"
+                    className="shrink-0 rounded-md p-1.5 text-[#8B95A7] hover:bg-[#1E2433] hover:text-rose-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {settings.outroImageUrl && (
+                <>
+                  <div className="grid grid-cols-2 gap-1 rounded-md bg-[#0B0D12] p-0.5">
+                    {(
+                      [
+                        ['cover', 'Preencher'],
+                        ['contain', 'Inteira'],
+                      ] as const
+                    ).map(([fit, label]) => (
+                      <button
+                        key={fit}
+                        onClick={() => onSettingsChange({ outroImageFit: fit })}
+                        className={`rounded py-1 text-[10px] font-medium ${
+                          (settings.outroImageFit ?? 'cover') === fit
+                            ? 'bg-[#22293A] text-white'
+                            : 'text-[#8B95A7]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#C6CEDB]">Opacidade da imagem</span>
+                      <span className="font-mono tabular-nums text-[#8B95A7]">
+                        {settings.outroImageOpacity ?? 100}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      className="studio-slider w-full"
+                      min={10}
+                      max={100}
+                      value={settings.outroImageOpacity ?? 100}
+                      onChange={(e) =>
+                        onSettingsChange({ outroImageOpacity: parseInt(e.target.value, 10) })
+                      }
+                    />
+                  </div>
+                  <label className="flex items-center justify-between text-[11px] text-[#C6CEDB]">
+                    <span>Mostrar texto/moldura sobre a imagem</span>
+                    <input
+                      type="checkbox"
+                      checked={settings.outroShowTextOverImage ?? true}
+                      onChange={(e) =>
+                        onSettingsChange({ outroShowTextOverImage: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 accent-cyan-400"
+                    />
+                  </label>
+                </>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-[#C6CEDB]">Duração final</span>
+                  <span className="font-mono tabular-nums text-[#8B95A7]">
+                    {settings.outroDuration.toFixed(1)}s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  className="studio-slider w-full"
+                  min={0.5}
+                  max={6}
+                  step={0.1}
+                  value={settings.outroDuration}
+                  onChange={(e) =>
+                    onSettingsChange({ outroDuration: parseFloat(e.target.value) })
+                  }
+                />
+              </div>
+
+              <input
+                type="text"
+                maxLength={28}
+                value={settings.outroAuthor}
+                onChange={(e) => onSettingsChange({ outroAuthor: e.target.value })}
+                placeholder="Crédito final"
+                className="w-full rounded-md border border-[#252B3A] bg-[#0B0D12] px-2.5 py-1.5 text-xs text-white"
+              />
+            </div>
           )}
         </section>
 

@@ -301,7 +301,7 @@ export async function renderMixedProjectAudio(
   for (const clip of validClips) {
     const src = offline.createBufferSource();
     src.buffer = clip.buffer;
-    src.playbackRate.value = Math.max(0.25, Math.min(4, clip.playbackSpeed));
+    src.playbackRate.value = Math.max(0.25, Math.min(5, clip.playbackSpeed));
 
     const gain = offline.createGain();
     const startT = Math.max(0, Math.min(targetDuration, clip.startAt));

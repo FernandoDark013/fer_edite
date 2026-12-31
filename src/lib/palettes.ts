@@ -1,4 +1,5 @@
 import type {
+  AnimatedBgId,
   AspectRatio,
   CaptionFont,
   CropAspectPreset,
@@ -72,7 +73,106 @@ export const PALETTES: Record<PaletteId, PaletteSpec> = {
     particleHueRange: [165, 210],
     swatch: 'linear-gradient(135deg, #38bdf8, #34d399)',
   },
+  aurora: {
+    id: 'aurora',
+    label: 'Aurora Boreal',
+    bgStops: ['#04131c', '#0b2b36', '#161133'],
+    ambientPrimary: 'rgba(16, 185, 129, 0.18)',
+    ambientSecondary: 'rgba(139, 92, 246, 0.1)',
+    accentA: '#10b981',
+    accentB: '#a78bfa',
+    particleHueRange: [145, 270],
+    swatch: 'linear-gradient(135deg, #10b981, #8b5cf6)',
+  },
+  cherry: {
+    id: 'cherry',
+    label: 'Cerejeira',
+    bgStops: ['#1c0b16', '#3c162e', '#1e1024'],
+    ambientPrimary: 'rgba(244, 114, 182, 0.2)',
+    ambientSecondary: 'rgba(251, 207, 232, 0.08)',
+    accentA: '#f472b6',
+    accentB: '#fbcfe8',
+    particleHueRange: [320, 355],
+    swatch: 'linear-gradient(135deg, #f472b6, #fde2e4)',
+  },
+  emerald: {
+    id: 'emerald',
+    label: 'Esmeralda',
+    bgStops: ['#051410', '#0d2e24', '#081813'],
+    ambientPrimary: 'rgba(52, 211, 153, 0.16)',
+    ambientSecondary: 'rgba(250, 204, 21, 0.08)',
+    accentA: '#34d399',
+    accentB: '#fde047',
+    particleHueRange: [130, 170],
+    swatch: 'linear-gradient(135deg, #059669, #fde047)',
+  },
+  midnight: {
+    id: 'midnight',
+    label: 'Virada 2027',
+    bgStops: ['#09071a', '#1d1538', '#0c0a18'],
+    ambientPrimary: 'rgba(218, 175, 64, 0.18)',
+    ambientSecondary: 'rgba(129, 140, 248, 0.1)',
+    accentA: '#f0c44f',
+    accentB: '#fff3c4',
+    particleHueRange: [38, 54],
+    swatch: 'linear-gradient(135deg, #1d1538, #f0c44f)',
+  },
+  crimson: {
+    id: 'crimson',
+    label: 'Fogo Rubi',
+    bgStops: ['#160709', '#3b0e15', '#1d0b0d'],
+    ambientPrimary: 'rgba(225, 29, 72, 0.2)',
+    ambientSecondary: 'rgba(249, 115, 22, 0.1)',
+    accentA: '#fb7185',
+    accentB: '#fb923c',
+    particleHueRange: [350, 28],
+    swatch: 'linear-gradient(135deg, #e11d48, #f97316)',
+  },
+  mono: {
+    id: 'mono',
+    label: 'Grafite P&B',
+    bgStops: ['#09090b', '#18181b', '#0f0f12'],
+    ambientPrimary: 'rgba(228, 228, 231, 0.1)',
+    ambientSecondary: 'rgba(113, 113, 122, 0.08)',
+    accentA: '#e4e4e7',
+    accentB: '#a1a1aa',
+    particleHueRange: [0, 360],
+    swatch: 'linear-gradient(135deg, #18181b, #e4e4e7)',
+  },
 };
+
+export const SOLID_BG_PRESETS: string[] = [
+  '#090b10',
+  '#111827',
+  '#1e1b4b',
+  '#3b0764',
+  '#4c0519',
+  '#042f2e',
+  '#0c4a6e',
+  '#451a03',
+  '#f4f4f5',
+  '#fef3c7',
+];
+
+export const GRADIENT_BG_PRESETS: { label: string; start: string; end: string }[] = [
+  { label: 'Noite', start: '#0f172a', end: '#312e81' },
+  { label: 'Neon', start: '#2e1065', end: '#083344' },
+  { label: 'Pôr', start: '#4c0519', end: '#9a3412' },
+  { label: '2027', start: '#120d26', end: '#5b4212' },
+  { label: 'Rosa', start: '#3b0a28', end: '#7c2d5e' },
+  { label: 'Mata', start: '#052e16', end: '#115e59' },
+  { label: 'Oceano', start: '#082f49', end: '#1e1b4b' },
+  { label: 'Prata', start: '#18181b', end: '#3f3f46' },
+];
+
+export const ANIMATED_BG_OPTIONS: { id: AnimatedBgId; label: string; preview: string }[] = [
+  { id: 'aurora', label: 'Aurora Boreal', preview: 'linear-gradient(135deg, #064e3b, #312e81, #06b6d4)' },
+  { id: 'nebula', label: 'Nebulosa Cósmica', preview: 'linear-gradient(135deg, #1e1038, #701a75, #0e7490)' },
+  { id: 'waves', label: 'Ondas Neon', preview: 'linear-gradient(135deg, #090d1a, #4c1d95, #ec4899)' },
+  { id: 'gold2027', label: 'Ouro 2027', preview: 'linear-gradient(135deg, #0c0918, #453109, #f0c44f)' },
+  { id: 'sunsetflow', label: 'Pôr do Sol Fluido', preview: 'linear-gradient(135deg, #2b0f22, #be123c, #f97316)' },
+  { id: 'oceanflow', label: 'Oceano Vivo', preview: 'linear-gradient(135deg, #041e2e, #0284c7, #10b981)' },
+];
 
 export type StyleCategory = 'todos' | 'movimento' | 'editorial' | 'efeitos';
 
@@ -106,9 +206,10 @@ export const STYLE_OPTIONS: StyleOption[] = [
   { id: 'zoomflash', name: 'Zoom Cinematográfico', description: 'Flash suave, anéis de luz e zoom.', category: 'efeitos' },
   { id: 'neonframe', name: 'Moldura Neon', description: 'Cantoneiras luminosas com brilho duplo pulsante.', category: 'efeitos' },
   { id: 'glitch', name: 'VHS / Glitch', description: 'Aberração RGB e scanlines nas transições.', category: 'efeitos' },
+  { id: 'hourglass2027', name: 'Ampulheta 2027', description: 'Ampulheta dourada escoando o tempo rumo a 2027 enquanto as fotos passam.', category: 'efeitos' },
 ];
 
-export const VIDEO_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+export const VIDEO_SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5] as const;
 
 export const PHOTO_FILTERS: { id: PhotoFilterId; label: string; css: string }[] = [
   { id: 'none', label: 'Original', css: '' },
@@ -175,6 +276,8 @@ export const TRANSITION_SFX_OPTIONS: { id: TransitionSfxType; label: string }[] 
 ];
 
 export const EFFECT_OPTIONS: { id: EffectId; label: string }[] = [
+  { id: 'newyear2027', label: 'Virada 2027' },
+  { id: 'tiktok', label: 'Vibração TikTok' },
   { id: 'bees', label: 'Abelhinhas voando' },
   { id: 'butterflies', label: 'Borboletas' },
   { id: 'fireflies', label: 'Vaga-lumes' },
@@ -277,6 +380,7 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
     solidColor: '#0d1017',
     gradientStart: '#14182a',
     gradientEnd: '#2e1635',
+    animatedStyle: 'aurora',
   },
   watermark: {
     enabled: false,

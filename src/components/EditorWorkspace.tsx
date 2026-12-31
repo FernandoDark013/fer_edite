@@ -63,6 +63,7 @@ interface EditorWorkspaceProps {
   onUpdatePhotoAdjustments: (index: number, patch: Partial<PhotoAdjustments>) => void;
   onUpdateClipProps: (index: number, patch: Partial<PhotoItem>) => void;
   onApplyColorToAll: (index: number) => void;
+  onApplyFitToAll: (index: number) => void;
   onApplyTransitionToAll: (index: number) => void;
   onSplitClipAtTime: (timeSec: number) => void;
   onDuplicatePhoto: (index: number) => void;
@@ -72,6 +73,8 @@ interface EditorWorkspaceProps {
   onClearAll: () => void;
   onUploadBgImage: (file: File) => void;
   onUploadWatermark: (file: File) => void;
+  onUploadIntroImage: (file: File) => void;
+  onUploadOutroImage: (file: File) => void;
   onUploadAudio: (file: File) => void;
   onRemoveAudio: () => void;
   onSyncPhotosToAudio: () => void;
@@ -88,7 +91,7 @@ interface EditorWorkspaceProps {
 }
 
 const PREVIEW_MAX_WIDTH = 720;
-const PREVIEW_SPEEDS = [0.5, 1, 1.5, 2] as const;
+const PREVIEW_SPEEDS = [0.5, 1, 1.5, 2, 3, 4, 5] as const;
 
 function formatTimecode(sec: number): string {
   const safe = Math.max(0, sec);
@@ -137,6 +140,7 @@ export function EditorWorkspace({
   onUpdatePhotoAdjustments,
   onUpdateClipProps,
   onApplyColorToAll,
+  onApplyFitToAll,
   onApplyTransitionToAll,
   onSplitClipAtTime,
   onDuplicatePhoto,
@@ -146,6 +150,8 @@ export function EditorWorkspace({
   onClearAll,
   onUploadBgImage,
   onUploadWatermark,
+  onUploadIntroImage,
+  onUploadOutroImage,
   onUploadAudio,
   onRemoveAudio,
   onSyncPhotosToAudio,
@@ -370,8 +376,14 @@ export function EditorWorkspace({
       }
 
       const targetTime = getClipSourceTime(clip, state.timeInPhoto);
-      const speed = Math.max(0.25, Math.min(4, (clip.playbackSpeed ?? 1) * previewSpeed));
-      if (Math.abs(vid.playbackRate - speed) > 0.01) vid.playbackRate = speed;
+      const speed = Math.max(0.25, Math.min(16, (clip.playbackSpeed ?? 1) * previewSpeed));
+      if (Math.abs(vid.playbackRate - speed) > 0.01) {
+        try {
+          vid.playbackRate = speed;
+        } catch {
+          vid.playbackRate = Math.min(5, speed);
+        }
+      }
 
       const wantAudio = (clip.keepOriginalAudio ?? true) && !clip.clipMuted && !previewMuted;
       vid.muted = !isPlaying || !wantAudio;
@@ -642,6 +654,7 @@ export function EditorWorkspace({
     onUpdatePhotoAdjustments,
     onUpdateClipProps,
     onApplyColorToAll,
+    onApplyFitToAll,
     onApplyTransitionToAll,
     onSplitClipAtPlayhead: () => {
       setIsPlaying(false);
@@ -650,6 +663,8 @@ export function EditorWorkspace({
     onDuplicatePhoto,
     onUploadBgImage,
     onUploadWatermark,
+    onUploadIntroImage,
+    onUploadOutroImage,
     audioTrack,
     onUploadAudio,
     onRemoveAudio,

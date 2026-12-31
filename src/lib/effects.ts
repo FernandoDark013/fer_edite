@@ -667,6 +667,355 @@ export function drawEffectsLayer(
     }
     ctx.restore();
   }
+
+  // Vibração TikTok: borda neon ciano/magenta pulsante, flashes cromáticos, cantoneiras e notas duplas
+  if (effects.has('tiktok')) {
+    const cyan = '#25f4ee';
+    const pink = '#fe2c55';
+    const pulse = 0.55 + 0.45 * Math.pow(Math.sin(t * 6.2) * 0.5 + 0.5, 2);
+    const pad = Math.max(8, 16 * s);
+    const bracketLen = Math.max(18, 42 * s);
+
+    ctx.save();
+
+    // Soft dual-tone neon edge aura (cyan left, pink right)
+    const leftGlow = ctx.createLinearGradient(0, 0, width * 0.22, 0);
+    leftGlow.addColorStop(0, `rgba(37, 244, 238, ${(0.28 + pulse * 0.14).toFixed(3)})`);
+    leftGlow.addColorStop(1, 'rgba(37, 244, 238, 0)');
+    ctx.fillStyle = leftGlow;
+    ctx.fillRect(0, 0, width * 0.22, height);
+
+    const rightGlow = ctx.createLinearGradient(width, 0, width * 0.78, 0);
+    rightGlow.addColorStop(0, `rgba(254, 44, 85, ${(0.28 + pulse * 0.14).toFixed(3)})`);
+    rightGlow.addColorStop(1, 'rgba(254, 44, 85, 0)');
+    ctx.fillStyle = rightGlow;
+    ctx.fillRect(width * 0.78, 0, width * 0.22, height);
+
+    // Subtle rhythmic glitch bars every ~1.7s
+    const glitchCycle = (t * 0.58) % 1;
+    if (glitchCycle < 0.09) {
+      const strength = Math.sin((glitchCycle / 0.09) * Math.PI);
+      const bandCount = 5;
+      for (let i = 0; i < bandCount; i++) {
+        const yNorm = (((Math.sin(Math.floor(t * 14) * 31.7 + i * 79.3) * 43758.5) % 1) + 1) % 1;
+        const bh = Math.max(3, (6 + (i % 3) * 7) * s);
+        const by = yNorm * (height - bh);
+        const shift = (i % 2 === 0 ? 1 : -1) * (10 + (i % 3) * 8) * s * strength;
+        ctx.fillStyle = i % 2 === 0 ? `rgba(37, 244, 238, ${(0.26 * strength).toFixed(3)})` : `rgba(254, 44, 85, ${(0.26 * strength).toFixed(3)})`;
+        ctx.fillRect(Math.max(0, shift), by, width, bh);
+      }
+    }
+
+    // Subtle horizontal scanlines
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
+    const step = Math.max(4, Math.round(6 * s));
+    for (let y = 0; y < height; y += step) {
+      ctx.fillRect(0, y, width, 1);
+    }
+
+    // Dual-tone corner viewfinder brackets
+    const lw = Math.max(2, 3.6 * s);
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    // Cyan top-left & bottom-left
+    ctx.strokeStyle = cyan;
+    ctx.shadowColor = cyan;
+    ctx.shadowBlur = 12 * s * pulse;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + bracketLen);
+    ctx.lineTo(pad, pad);
+    ctx.lineTo(pad + bracketLen, pad);
+    ctx.moveTo(pad, height - pad - bracketLen);
+    ctx.lineTo(pad, height - pad);
+    ctx.lineTo(pad + bracketLen, height - pad);
+    ctx.stroke();
+
+    // Magenta top-right & bottom-right
+    ctx.strokeStyle = pink;
+    ctx.shadowColor = pink;
+    ctx.shadowBlur = 12 * s * pulse;
+    ctx.beginPath();
+    ctx.moveTo(width - pad - bracketLen, pad);
+    ctx.lineTo(width - pad, pad);
+    ctx.lineTo(width - pad, pad + bracketLen);
+    ctx.moveTo(width - pad - bracketLen, height - pad);
+    ctx.lineTo(width - pad, height - pad);
+    ctx.lineTo(width - pad, height - pad - bracketLen);
+    ctx.stroke();
+
+    // Dual-tone chromatic music notes floating up side margins
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const noteCount = 8;
+    const offset = Math.max(1.8, 3.2 * s);
+    for (let i = 0; i < noteCount; i++) {
+      const phase = ((t * (0.14 + (i % 3) * 0.04) + i * 0.125) % 1 + 1) % 1;
+      const isLeft = i % 2 === 0;
+      const baseX = isLeft ? width * 0.085 : width * 0.915;
+      const x = baseX + Math.sin(t * 2.2 + i * 1.9) * width * 0.025;
+      const y = (0.94 - phase * 0.86) * height;
+      const fade = Math.sin(phase * Math.PI);
+      const sym = i % 3 === 0 ? '♫' : '♪';
+      const fontSize = Math.round((22 + (i % 3) * 6) * s);
+      ctx.font = `800 ${fontSize}px system-ui, sans-serif`;
+      ctx.globalAlpha = 0.82 * fade;
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = cyan;
+      ctx.fillText(sym, x - offset, y);
+      ctx.fillStyle = pink;
+      ctx.fillText(sym, x + offset, y);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(sym, x, y);
+    }
+
+    ctx.restore();
+  }
+
+  // Efeito Virada 2027: aurora champanhe, fogos dourados, selo 2027 cintilante, confetes metálicos, bokeh e cantoneiras
+  if (effects.has('newyear2027')) {
+    const gold = '#f0c44f';
+    const champagne = '#fff3c4';
+    const roseGold = '#f4a261';
+    const pad = Math.max(10, 18 * s);
+    const pulse = 0.65 + 0.35 * Math.sin(t * 2.8);
+
+    ctx.save();
+
+    // Soft breathing champagne-gold corner aura
+    const topLeftAura = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.min(width, height) * 0.55);
+    topLeftAura.addColorStop(0, `rgba(240, 196, 79, ${(0.18 + 0.06 * pulse).toFixed(3)})`);
+    topLeftAura.addColorStop(1, 'rgba(240, 196, 79, 0)');
+    ctx.fillStyle = topLeftAura;
+    ctx.fillRect(0, 0, width, height);
+
+    const topRightAura = ctx.createRadialGradient(width, 0, 0, width, 0, Math.min(width, height) * 0.5);
+    topRightAura.addColorStop(0, `rgba(244, 162, 97, ${(0.14 + 0.05 * Math.cos(t * 2.1)).toFixed(3)})`);
+    topRightAura.addColorStop(1, 'rgba(244, 162, 97, 0)');
+    ctx.fillStyle = topRightAura;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle rising warm champagne bokeh orbs
+    for (let i = 0; i < 14; i++) {
+      const seed = i * 19.37 + 1.1;
+      const speed = 0.045 + (i % 4) * 0.015;
+      const yNorm = 1.08 - (((seed * 0.13 + t * speed) % 1.18 + 1.18) % 1.18);
+      const xBase = (((Math.sin(seed) * 43758.5) % 1) + 1) % 1;
+      const xNorm = xBase + Math.sin(t * (0.9 + (i % 3) * 0.3) + seed) * 0.03;
+      const r = (5 + (i % 4) * 4.5) * s;
+      const alpha = Math.max(0, Math.sin(Math.min(1, Math.max(0, yNorm)) * Math.PI)) * (0.18 + (i % 3) * 0.06);
+      const x = xNorm * width;
+      const y = yNorm * height;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.1);
+      g.addColorStop(0, `rgba(255, 243, 196, ${alpha.toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(240, 196, 79, ${(alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(240, 196, 79, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Periodic golden fireworks bursts along upper sky/margins
+    const burstCount = 3;
+    for (let b = 0; b < burstCount; b++) {
+      const period = 2.6 + b * 0.45;
+      const raw = (t + b * 0.95) / period;
+      const cycle = Math.floor(raw);
+      const progress = raw - cycle;
+      if (progress > 0.78) continue;
+      const p = progress / 0.78;
+      const randA = (((Math.sin(cycle * 91.7 + b * 37.3) * 43758.5) % 1) + 1) % 1;
+      const randB = (((Math.sin(cycle * 53.1 + b * 17.9) * 43758.5) % 1) + 1) % 1;
+      // Keep fireworks framing left/right upper quadrants so center subject stays clean
+      const bx = (b % 2 === 0 ? 0.1 + randA * 0.24 : 0.66 + randA * 0.24) * width;
+      const by = (0.1 + randB * 0.28) * height;
+      const maxR = (42 + randA * 34) * s;
+      const easeOut = 1 - Math.pow(1 - p, 2.4);
+      const fade = Math.max(0, 1 - Math.pow(p, 1.8));
+      const color = b % 3 === 0 ? gold : b % 3 === 1 ? champagne : roseGold;
+      const sparkCount = 16;
+
+      ctx.strokeStyle = color;
+      ctx.fillStyle = champagne;
+      ctx.lineWidth = Math.max(1, 1.8 * s);
+      ctx.lineCap = 'round';
+      for (let k = 0; k < sparkCount; k++) {
+        const ang = (k / sparkCount) * Math.PI * 2 + b * 0.4;
+        const dist = maxR * easeOut * (0.78 + (k % 2) * 0.22);
+        const tail = Math.max(0, dist - 14 * s * (1 - p * 0.45));
+        const gravity = p * p * 16 * s;
+        const x1 = bx + Math.cos(ang) * tail;
+        const y1 = by + Math.sin(ang) * tail + gravity * 0.5;
+        const x2 = bx + Math.cos(ang) * dist;
+        const y2 = by + Math.sin(ang) * dist + gravity;
+        ctx.globalAlpha = fade * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.globalAlpha = fade;
+        ctx.beginPath();
+        ctx.arc(x2, y2, Math.max(0.9, 1.7 * s), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (p < 0.28) {
+        const flashAlpha = (1 - p / 0.28) * 0.6;
+        const fg = ctx.createRadialGradient(bx, by, 0, bx, by, maxR * 0.55);
+        fg.addColorStop(0, `rgba(255, 250, 224, ${flashAlpha.toFixed(3)})`);
+        fg.addColorStop(1, 'rgba(240, 196, 79, 0)');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(bx, by, maxR * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Cascading metallic gold/champagne/rose confetti ribbons
+    const confettiColors = ['#f0c44f', '#fff3c4', '#e5a93c', '#f4a261', '#ffffff'];
+    for (let i = 0; i < 22; i++) {
+      const seed = i * 11.73 + 3.1;
+      const speedY = 0.085 + (i % 5) * 0.018;
+      const y = ((((seed * 0.09 + t * speedY) % 1.16) + 1.16) % 1.16 - 0.08) * height;
+      const xBase = (((Math.sin(seed * 2.1) * 43758.5) % 1) + 1) % 1;
+      const x = xBase * width + Math.sin(t * (1.8 + (i % 3) * 0.45) + seed) * 18 * s;
+      const w = (4.5 + (i % 3) * 2.2) * s;
+      const h = (9 + (i % 4) * 3) * s;
+      const spin = t * (2.6 + (i % 4) * 0.8) + seed;
+      const flip = Math.cos(t * (3.2 + (i % 3)) + seed);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(spin);
+      ctx.scale(1, Math.max(0.18, Math.abs(flip)));
+      ctx.fillStyle = confettiColors[i % confettiColors.length];
+      ctx.globalAlpha = 0.68 + 0.25 * Math.abs(flip);
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
+
+    // Elegant thin golden frame + corner diamond flourishes
+    ctx.globalAlpha = 0.72 + 0.22 * pulse;
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = Math.max(1.2, 2.2 * s);
+    ctx.shadowColor = gold;
+    ctx.shadowBlur = 10 * s;
+    const cornerLen = Math.max(18, 38 * s);
+    ctx.beginPath();
+    // Top-left
+    ctx.moveTo(pad, pad + cornerLen);
+    ctx.lineTo(pad, pad);
+    ctx.lineTo(pad + cornerLen, pad);
+    // Top-right
+    ctx.moveTo(width - pad - cornerLen, pad);
+    ctx.lineTo(width - pad, pad);
+    ctx.lineTo(width - pad, pad + cornerLen);
+    // Bottom-left
+    ctx.moveTo(pad, height - pad - cornerLen);
+    ctx.lineTo(pad, height - pad);
+    ctx.lineTo(pad + cornerLen, height - pad);
+    // Bottom-right
+    ctx.moveTo(width - pad - cornerLen, height - pad);
+    ctx.lineTo(width - pad, height - pad);
+    ctx.lineTo(width - pad, height - pad - cornerLen);
+    ctx.stroke();
+
+    // Corner diamond studs
+    ctx.fillStyle = champagne;
+    const dSize = Math.max(2.5, 4.5 * s);
+    const corners: [number, number][] = [
+      [pad, pad],
+      [width - pad, pad],
+      [pad, height - pad],
+      [width - pad, height - pad],
+    ];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - dSize);
+      ctx.lineTo(cx + dSize, cy);
+      ctx.lineTo(cx, cy + dSize);
+      ctx.lineTo(cx - dSize, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Floating celebratory "2027" crest near top center with shimmer sweep & sparkles
+    const badgeY = pad + Math.max(30, 52 * s) + Math.sin(t * 2.2) * 3 * s;
+    const fontSize = Math.round(Math.max(20, 34 * s));
+    const badgeText = '2027';
+    ctx.font = `800 ${fontSize}px Fraunces, Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textW = ctx.measureText(badgeText).width;
+    const pillW = textW + 46 * s;
+    const pillH = fontSize + 16 * s;
+    const pillX = width / 2 - pillW / 2;
+    const pillY = badgeY - pillH / 2;
+
+    // Glassy dark-gold pill backdrop
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = 'rgba(240, 196, 79, 0.45)';
+    ctx.shadowBlur = 18 * s;
+    ctx.fillStyle = 'rgba(12, 9, 24, 0.68)';
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(240, 196, 79, 0.8)';
+    ctx.lineWidth = Math.max(1.2, 2 * s);
+    ctx.stroke();
+
+    // Sweeping highlight clipped inside pill
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.clip();
+    const sweepPhase = ((t * 0.45) % 1.6) - 0.3;
+    const sweepX = pillX + sweepPhase * pillW;
+    const sheen = ctx.createLinearGradient(sweepX - 24 * s, pillY, sweepX + 24 * s, pillY + pillH);
+    sheen.addColorStop(0, 'rgba(255, 243, 196, 0)');
+    sheen.addColorStop(0.5, 'rgba(255, 243, 196, 0.32)');
+    sheen.addColorStop(1, 'rgba(255, 243, 196, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.restore();
+
+    // Metallic gradient "2027" text
+    const textGrad = ctx.createLinearGradient(0, badgeY - fontSize * 0.5, 0, badgeY + fontSize * 0.5);
+    textGrad.addColorStop(0, '#fff7d6');
+    textGrad.addColorStop(0.52, '#f0c44f');
+    textGrad.addColorStop(1, '#c99322');
+    ctx.fillStyle = textGrad;
+    ctx.shadowColor = 'rgba(240, 196, 79, 0.55)';
+    ctx.shadowBlur = 10 * s;
+    ctx.fillText(badgeText, width / 2, badgeY + 1 * s);
+
+    // Twinkling 4-point sparkles flanking the 2027 badge
+    const sparklePoints: [number, number, number][] = [
+      [pillX - 10 * s, badgeY - 6 * s, 0],
+      [pillX + pillW + 10 * s, badgeY + 4 * s, 1.8],
+      [pillX + 12 * s, badgeY, 3.1],
+      [pillX + pillW - 12 * s, badgeY, 4.4],
+    ];
+    for (const [sx, sy, ph] of sparklePoints) {
+      const tw = Math.pow(0.5 + 0.5 * Math.sin(t * 4.2 + ph), 3);
+      if (tw < 0.12) continue;
+      const sz = (5 + tw * 6.5) * s;
+      ctx.globalAlpha = tw * 0.95;
+      ctx.fillStyle = champagne;
+      ctx.shadowColor = gold;
+      ctx.shadowBlur = 10 * s;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - sz);
+      ctx.quadraticCurveTo(sx + sz * 0.18, sy - sz * 0.18, sx + sz, sy);
+      ctx.quadraticCurveTo(sx + sz * 0.18, sy + sz * 0.18, sx, sy + sz);
+      ctx.quadraticCurveTo(sx - sz * 0.18, sy + sz * 0.18, sx - sz, sy);
+      ctx.quadraticCurveTo(sx - sz * 0.18, sy - sz * 0.18, sx, sy - sz);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
 }
 
 export function drawAudioVisualizer(

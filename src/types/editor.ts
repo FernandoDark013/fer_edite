@@ -13,7 +13,8 @@ export type VisualStyle =
   | 'cinema'
   | 'neonframe'
   | 'collage'
-  | 'mirror';
+  | 'mirror'
+  | 'hourglass2027';
 
 export type AspectRatio = '9:16' | '1:1' | '16:9';
 
@@ -25,7 +26,17 @@ export type TransitionSfxType = 'none' | 'whoosh' | 'pop' | 'flash' | 'glitch';
 
 export type DurationMode = 'short' | 'medium' | 'long';
 
-export type PaletteId = 'neon' | 'sunset' | 'gold' | 'ocean';
+export type PaletteId =
+  | 'neon'
+  | 'sunset'
+  | 'gold'
+  | 'ocean'
+  | 'aurora'
+  | 'cherry'
+  | 'emerald'
+  | 'midnight'
+  | 'crimson'
+  | 'mono';
 
 export type ExportFormat = 'mp4' | 'webm';
 
@@ -101,9 +112,19 @@ export type EffectId =
   | 'rain'
   | 'sparks'
   | 'grain'
-  | 'lightleak';
+  | 'lightleak'
+  | 'tiktok'
+  | 'newyear2027';
 
-export type BackgroundMode = 'palette' | 'solid' | 'gradient' | 'image';
+export type BackgroundMode = 'palette' | 'solid' | 'gradient' | 'animated' | 'image';
+
+export type AnimatedBgId =
+  | 'aurora'
+  | 'nebula'
+  | 'waves'
+  | 'gold2027'
+  | 'sunsetflow'
+  | 'oceanflow';
 
 export type WatermarkCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
@@ -199,7 +220,7 @@ export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
   opacity: 100,
   rotation: 0,
   flipH: false,
-  fitMode: 'cover',
+  fitMode: 'blur-bg',
   focalPoint: 'center',
   transitionIn: 'auto',
   cropZoom: 100,
@@ -299,6 +320,10 @@ export interface IntroSettings {
   title: string;
   subtitle: string;
   duration: number;
+  imageUrl?: string;
+  imageFit?: 'cover' | 'contain';
+  imageOpacity?: number; // 10..100
+  showTextOverImage?: boolean;
 }
 
 export interface BackgroundSettings {
@@ -306,6 +331,7 @@ export interface BackgroundSettings {
   solidColor: string;
   gradientStart: string;
   gradientEnd: string;
+  animatedStyle?: AnimatedBgId;
   imageUrl?: string;
 }
 
@@ -362,6 +388,10 @@ export interface ProjectSettings {
   intro: IntroSettings;
   showOutro: boolean;
   outroDuration: number;
+  outroImageUrl?: string;
+  outroImageFit?: 'cover' | 'contain';
+  outroImageOpacity?: number; // 10..100
+  outroShowTextOverImage?: boolean;
   background: BackgroundSettings;
   watermark: WatermarkSettings;
   overlays: TextOverlayItem[];

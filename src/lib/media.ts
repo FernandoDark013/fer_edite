@@ -357,7 +357,7 @@ export async function splitMediaItemAtLocalTime(
     const srcDur = Math.max(0.6, item.sourceDuration ?? 0.6);
     const trimStart = Math.max(0, Math.min(item.trimStart ?? 0, srcDur - 0.6));
     const trimEnd = Math.max(trimStart + 0.6, Math.min(item.trimEnd ?? srcDur, srcDur));
-    const speed = Math.max(0.25, Math.min(4, item.playbackSpeed ?? 1));
+    const speed = Math.max(0.25, Math.min(5, item.playbackSpeed ?? 1));
     const splitSrc = Math.max(trimStart + 0.3, Math.min(trimEnd - 0.3, trimStart + localTimeSec * speed));
 
     const second = await duplicatePhotoItem(item);
@@ -424,7 +424,7 @@ export function revokePhotoUrls(photo: PhotoItem): void {
   }
 }
 
-function imageToCompactDataUrl(img: HTMLImageElement, maxDim = 1080): string {
+export function imageToCompactDataUrl(img: HTMLImageElement, maxDim = 1080): string {
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   const scale = Math.max(w, h) > maxDim ? maxDim / Math.max(w, h) : 1;

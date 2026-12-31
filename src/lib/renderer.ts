@@ -12,7 +12,7 @@ import {
   needsPixelAdjustmentPass,
 } from './imageFx';
 import { CAPTION_FONT_CSS, PALETTES, PHOTO_FILTERS } from './palettes';
-import { buildTimelineSegments, getSlideState } from './timeline';
+import { buildTimelineSegments, getSlideState, getTotalDuration } from './timeline';
 import { renderWebGLTransition } from './webglTransitions';
 
 const CAPTION_FADE_OUT = 0.4;
@@ -21,6 +21,8 @@ const DEV_YEAR = '2026';
 export interface RenderAssets {
   bgImage?: HTMLImageElement | null;
   watermarkImage?: HTMLImageElement | null;
+  introImage?: HTMLImageElement | null;
+  outroImage?: HTMLImageElement | null;
   audioTrack?: LoadedAudioTrack | null;
 }
 
@@ -175,57 +177,78 @@ function drawImageTransformed(
   const clipAlpha = Math.max(0.05, Math.min(1, (adj.opacity ?? 100) / 100));
   const panPctX = (adj.panX ?? 0) / 100;
   const panPctY = (adj.panY ?? 0) / 100;
-  const userPanX = panPctX * dw * 0.35;
-  const userPanY = panPctY * dh * 0.35;
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(dx, dy, dw, dh);
   ctx.clip();
 
+  const isWideOverflow = imgAspect > areaAspect;
   if (useBlurBg) {
-    // Draw zoomed blurred background so media fits without cropping
+    // Draw zoomed blurred background so media fills 9:16 cleanly without cropping
     ctx.save();
-    ctx.filter = filterStr === 'none' ? 'blur(22px) brightness(0.62)' : `${filterStr} blur(22px) brightness(0.62)`;
+    ctx.filter = filterStr === 'none' ? 'blur(26px) brightness(0.58)' : `${filterStr} blur(26px) brightness(0.58)`;
     ctx.globalAlpha *= clipAlpha;
-    const bgScale = Math.max(dw / effW, dh / effH) * 1.15;
+    const bgScale = Math.max(dw / effW, dh / effH) * 1.18;
     ctx.translate(dx + dw / 2, dy + dh / 2);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
     if (adj.flipH) ctx.scale(-1, 1);
     ctx.drawImage(source, (-nw * bgScale) / 2, (-nh * bgScale) / 2, nw * bgScale, nh * bgScale);
     ctx.restore();
 
-    // Draw sharp foreground fitted cleanly inside container
+    // Draw sharp complete foreground fitted cleanly inside container
+    const fgScale = Math.min(dw / effW, dh / effH) * combinedZoom;
+    const fgDrawW = nw * fgScale;
+    const fgDrawH = nh * fgScale;
+    const fgEffW = effW * fgScale;
+    const fgEffH = effH * fgScale;
+    const fgMaxX = Math.max(0, (fgEffW - dw) / 2);
+    const fgMaxY = Math.max(0, (fgEffH - dh) / 2);
+    const fgShiftX =
+      fgMaxX > 0 ? Math.max(-fgMaxX, Math.min(fgMaxX, panPctX * fgMaxX - panRatioX * fgMaxX)) : panPctX * dw * 0.15;
+    const fgShiftY =
+      fgMaxY > 0 ? Math.max(-fgMaxY, Math.min(fgMaxY, panPctY * fgMaxY)) : panPctY * dh * 0.15;
+    const showDepth = Math.abs(imgAspect - areaAspect) > 0.06 && combinedZoom <= 1.05;
+
     ctx.save();
     ctx.filter = filterStr;
     ctx.globalAlpha *= clipAlpha;
-    const fgScale = Math.min(dw / effW, dh / effH) * combinedZoom;
-    ctx.translate(dx + dw / 2 + userPanX, dy + dh / 2 + userPanY);
+    ctx.translate(dx + dw / 2 + fgShiftX, dy + dh / 2 + fgShiftY);
     if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
     if (adj.flipH) ctx.scale(-1, 1);
-    ctx.drawImage(source, (-nw * fgScale) / 2, (-nh * fgScale) / 2, nw * fgScale, nh * fgScale);
+    if (showDepth) {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = Math.max(12, Math.min(36, Math.min(dw, dh) * 0.04));
+      ctx.shadowOffsetY = 6;
+    }
+    ctx.drawImage(source, -fgDrawW / 2, -fgDrawH / 2, fgDrawW, fgDrawH);
     ctx.restore();
     ctx.restore();
     return;
   }
 
-  // Standard cover mode respecting focal point, zoom, cropZoom, panX/panY, opacity, rotation, flip, and color filters
+  // Standard cover mode respecting focal point, zoom, cropZoom, exact panX/panY bounds (no black bars), rotation, flip, and color filters
   ctx.filter = filterStr;
   ctx.globalAlpha *= clipAlpha;
-  let baseScale = Math.max(dw / effW, dh / effH) * combinedZoom;
+  const baseScale = Math.max(dw / effW, dh / effH) * combinedZoom;
   const drawW = nw * baseScale;
   const drawH = nh * baseScale;
 
-  let shiftY = 0;
-  if (imgAspect < areaAspect) {
-    const excessY = Math.max(0, (effH * baseScale - dh) / 2);
-    if (adj.focalPoint === 'top') shiftY = excessY * 0.85;
-    else if (adj.focalPoint === 'bottom') shiftY = -excessY * 0.85;
-  }
-  const excessX = Math.max(0, (effW * baseScale - dw) / 2);
-  const shiftX = -panRatioX * excessX + userPanX;
+  const maxShiftX = Math.max(0, (effW * baseScale - dw) / 2);
+  const maxShiftY = Math.max(0, (effH * baseScale - dh) / 2);
 
-  ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY + userPanY);
+  let baseShiftY = 0;
+  if (!isWideOverflow || maxShiftY > 0) {
+    if (adj.focalPoint === 'top') baseShiftY = maxShiftY * 0.85;
+    else if (adj.focalPoint === 'bottom') baseShiftY = -maxShiftY * 0.85;
+  }
+
+  const rawShiftX = -panRatioX * maxShiftX + panPctX * maxShiftX;
+  const rawShiftY = baseShiftY + panPctY * maxShiftY;
+  const shiftX = Math.max(-maxShiftX, Math.min(maxShiftX, rawShiftX));
+  const shiftY = Math.max(-maxShiftY, Math.min(maxShiftY, rawShiftY));
+
+  ctx.translate(dx + dw / 2 + shiftX, dy + dh / 2 + shiftY);
   if (adj.rotation) ctx.rotate((adj.rotation * Math.PI) / 180);
   if (adj.flipH) ctx.scale(-1, 1);
   ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
@@ -311,12 +334,182 @@ function getLayoutMetrics(width: number, height: number, settings: ProjectSettin
   return { width, height, minDim, s, isLandscape, isSquare, titleY, stageCenterY, captionTopY, badgeCenterY };
 }
 
+function drawAnimatedBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  styleId: NonNullable<ProjectSettings['background']['animatedStyle']>,
+  t: number
+): void {
+  const minD = Math.min(width, height);
+  const maxD = Math.max(width, height);
+
+  if (styleId === 'nebula') {
+    ctx.fillStyle = '#070514';
+    ctx.fillRect(0, 0, width, height);
+    const clouds = [
+      { cx: 0.3 + Math.sin(t * 0.35) * 0.18, cy: 0.35 + Math.cos(t * 0.28) * 0.14, r: 0.62, c: 'rgba(139, 92, 246, 0.32)' },
+      { cx: 0.72 + Math.cos(t * 0.26) * 0.16, cy: 0.62 + Math.sin(t * 0.31) * 0.15, r: 0.58, c: 'rgba(236, 72, 153, 0.24)' },
+      { cx: 0.5 + Math.sin(t * 0.22 + 2) * 0.22, cy: 0.5 + Math.cos(t * 0.39 + 1) * 0.2, r: 0.5, c: 'rgba(6, 182, 212, 0.22)' },
+    ];
+    for (const cl of clouds) {
+      const g = ctx.createRadialGradient(cl.cx * width, cl.cy * height, 0, cl.cx * width, cl.cy * height, maxD * cl.r);
+      g.addColorStop(0, cl.c);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, width, height);
+    }
+    for (let i = 0; i < 42; i++) {
+      const sx = (((Math.sin(i * 91.7 + 17.3) * 43758.5453) % 1) + 1) % 1 * width;
+      const sy = (((Math.sin(i * 213.1 + 41.9) * 43758.5453) % 1) + 1) % 1 * height;
+      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * (1 + (i % 4) * 0.5) + i));
+      ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(1, (1 + (i % 3) * 0.7) * (minD / 720)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (styleId === 'waves') {
+    const base = ctx.createLinearGradient(0, 0, 0, height);
+    base.addColorStop(0, '#070812');
+    base.addColorStop(1, '#120b24');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    const layers = [
+      { y: 0.42, amp: 0.06, freq: 2.2, speed: 0.7, color: 'rgba(124, 58, 237, 0.28)' },
+      { y: 0.55, amp: 0.075, freq: 1.7, speed: -0.55, color: 'rgba(236, 72, 153, 0.22)' },
+      { y: 0.68, amp: 0.065, freq: 2.6, speed: 0.9, color: 'rgba(6, 182, 212, 0.24)' },
+      { y: 0.82, amp: 0.05, freq: 3.1, speed: -0.8, color: 'rgba(56, 189, 248, 0.18)' },
+    ];
+    for (const l of layers) {
+      ctx.fillStyle = l.color;
+      ctx.beginPath();
+      ctx.moveTo(0, height);
+      const steps = 32;
+      for (let i = 0; i <= steps; i++) {
+        const rx = i / steps;
+        const wy =
+          l.y * height +
+          Math.sin(rx * Math.PI * 2 * l.freq + t * l.speed) * height * l.amp +
+          Math.cos(rx * Math.PI * l.freq - t * l.speed * 0.6) * height * (l.amp * 0.45);
+        ctx.lineTo(rx * width, wy);
+      }
+      ctx.lineTo(width, height);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (styleId === 'gold2027') {
+    const base = ctx.createRadialGradient(width * 0.5, height * 0.55, 0, width * 0.5, height * 0.55, maxD * 0.78);
+    base.addColorStop(0, '#241a0a');
+    base.addColorStop(0.55, '#0e0a16');
+    base.addColorStop(1, '#05040a');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, width, height);
+    for (let i = 0; i < 24; i++) {
+      const seedX = (((Math.sin(i * 127.1 + 31.7) * 43758.5453) % 1) + 1) % 1;
+      const speed = 0.06 + (i % 5) * 0.018;
+      const y = (1 - (((t * speed + i * 0.17) % 1) + 1) % 1) * (height * 1.15) - height * 0.08;
+      const x = (seedX + Math.sin(t * 0.7 + i) * 0.04) * width;
+      const r = (minD * (0.012 + (i % 4) * 0.014));
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, i % 3 === 0 ? 'rgba(255, 243, 196, 0.55)' : 'rgba(234, 179, 56, 0.38)');
+      g.addColorStop(1, 'rgba(234, 179, 56, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (styleId === 'sunsetflow') {
+    const shift = Math.sin(t * 0.45) * 0.12;
+    const g = ctx.createLinearGradient(0, height * (0.1 + shift), width, height * (0.95 - shift));
+    g.addColorStop(0, '#1a0c24');
+    g.addColorStop(0.42, '#7f1d42');
+    g.addColorStop(0.74, '#c2410c');
+    g.addColorStop(1, '#f59e0b');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+    const sunY = height * (0.64 + Math.sin(t * 0.5) * 0.05);
+    const sun = ctx.createRadialGradient(width * 0.5, sunY, 0, width * 0.5, sunY, minD * 0.48);
+    sun.addColorStop(0, 'rgba(254, 240, 138, 0.42)');
+    sun.addColorStop(0.5, 'rgba(251, 146, 60, 0.16)');
+    sun.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, width, height);
+    return;
+  }
+
+  if (styleId === 'oceanflow') {
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, '#041f2e');
+    bg.addColorStop(0.5, '#07354b');
+    bg.addColorStop(1, '#04121f');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+    for (let i = 0; i < 5; i++) {
+      const rx = ((i + 0.5) / 5 + Math.sin(t * 0.35 + i * 1.6) * 0.08) * width;
+      const rayW = width * 0.2;
+      const rg = ctx.createLinearGradient(rx, 0, rx + Math.sin(t * 0.4 + i) * width * 0.08, height * 0.85);
+      rg.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+      rg.addColorStop(0.6, 'rgba(52, 211, 153, 0.07)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.moveTo(rx - rayW * 0.4, 0);
+      ctx.lineTo(rx + rayW * 0.4, 0);
+      ctx.lineTo(rx + rayW * 1.1, height);
+      ctx.lineTo(rx - rayW * 0.9, height);
+      ctx.closePath();
+      ctx.fill();
+    }
+    return;
+  }
+
+  // Default: 'aurora'
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, '#030b14');
+  sky.addColorStop(0.55, '#081b2a');
+  sky.addColorStop(1, '#0b1024');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+  const ribbons = [
+    { y: 0.32, c1: 'rgba(16, 185, 129, 0.34)', c2: 'rgba(6, 182, 212, 0.05)', freq: 1.5, spd: 0.55 },
+    { y: 0.48, c1: 'rgba(6, 182, 212, 0.28)', c2: 'rgba(139, 92, 246, 0.06)', freq: 2.1, spd: -0.45 },
+    { y: 0.66, c1: 'rgba(139, 92, 246, 0.25)', c2: 'rgba(16, 185, 129, 0.04)', freq: 1.2, spd: 0.38 },
+  ];
+  for (const r of ribbons) {
+    const cx = width * (0.5 + Math.sin(t * r.spd) * 0.16);
+    const cy = height * r.y;
+    const rad = maxD * 0.58;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    g.addColorStop(0, r.c1);
+    g.addColorStop(0.55, r.c2);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1.4, 0.52 + Math.sin(t * r.freq) * 0.08);
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawBackground(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   settings: ProjectSettings,
-  assets: RenderAssets
+  assets: RenderAssets,
+  t = 0
 ): void {
   const palette = PALETTES[settings.palette];
   const bg = settings.background;
@@ -330,6 +523,9 @@ function drawBackground(
     grad.addColorStop(1, bg.gradientEnd || '#2e1635');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
+  } else if (bg.mode === 'animated') {
+    drawAnimatedBackground(ctx, width, height, bg.animatedStyle ?? 'aurora', t);
+    return;
   } else if (bg.mode === 'image' && assets.bgImage) {
     const img = assets.bgImage;
     const nw = img.naturalWidth || img.width;
@@ -1530,13 +1726,55 @@ function drawWatermark(
   ctx.restore();
 }
 
+function drawFittedCardImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  fit: 'cover' | 'contain',
+  opacityPct: number,
+  alpha: number,
+  zoom = 1
+): void {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (iw <= 0 || ih <= 0) return;
+
+  const finalAlpha = Math.max(0, Math.min(1, alpha * (opacityPct / 100)));
+  if (fit === 'contain') {
+    const bgScale = Math.max(width / iw, height / ih) * 1.16;
+    const bgW = iw * bgScale;
+    const bgH = ih * bgScale;
+    ctx.save();
+    ctx.globalAlpha = finalAlpha;
+    ctx.filter = 'blur(26px) brightness(0.55)';
+    ctx.drawImage(img, (width - bgW) / 2, (height - bgH) / 2, bgW, bgH);
+    ctx.restore();
+  }
+
+  const scale =
+    fit === 'contain'
+      ? Math.min(width / iw, height / ih) * zoom
+      : Math.max(width / iw, height / ih) * zoom;
+  const drawW = iw * scale;
+  const drawH = ih * scale;
+  const dx = (width - drawW) / 2;
+  const dy = (height - drawH) / 2;
+
+  ctx.save();
+  ctx.globalAlpha = finalAlpha;
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.restore();
+}
+
 function drawIntroCard(
   ctx: CanvasRenderingContext2D,
   settings: ProjectSettings,
   layout: LayoutMetrics,
   progress: number,
   accentA: string,
-  accentB: string
+  accentB: string,
+  introImage?: HTMLImageElement | null
 ): void {
   const s = layout.s;
   const cx = layout.width / 2;
@@ -1545,6 +1783,29 @@ function drawIntroCard(
   const fadeOut = progress > 0.78 ? Math.max(0, 1 - (progress - 0.78) / 0.22) : 1;
   const alpha = fadeIn * fadeOut;
   const scale = 0.92 + Math.min(1, progress / 0.6) * 0.08;
+  const showText = !introImage || (settings.intro.showTextOverImage ?? true);
+
+  if (introImage) {
+    drawFittedCardImage(
+      ctx,
+      introImage,
+      layout.width,
+      layout.height,
+      settings.intro.imageFit ?? 'cover',
+      settings.intro.imageOpacity ?? 100,
+      alpha,
+      1 + progress * 0.05
+    );
+    if (showText) {
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.42;
+      ctx.fillStyle = '#05070c';
+      ctx.fillRect(0, 0, layout.width, layout.height);
+      ctx.restore();
+    }
+  }
+
+  if (!showText) return;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -1586,7 +1847,8 @@ function drawOutroCard(
   t: number,
   alpha: number,
   accentA: string,
-  accentB: string
+  accentB: string,
+  outroImage?: HTMLImageElement | null
 ): void {
   const a = Math.max(0, Math.min(1, alpha));
   if (a <= 0.01) return;
@@ -1594,6 +1856,29 @@ function drawOutroCard(
   const cx = layout.width / 2;
   const cy = layout.height / 2;
   const pad = 48 * s;
+  const showText = !outroImage || (settings.outroShowTextOverImage ?? true);
+
+  if (outroImage) {
+    drawFittedCardImage(
+      ctx,
+      outroImage,
+      layout.width,
+      layout.height,
+      settings.outroImageFit ?? 'cover',
+      settings.outroImageOpacity ?? 100,
+      a,
+      1.02
+    );
+    if (showText) {
+      ctx.save();
+      ctx.globalAlpha = a * 0.45;
+      ctx.fillStyle = '#05070c';
+      ctx.fillRect(0, 0, layout.width, layout.height);
+      ctx.restore();
+    }
+  }
+
+  if (!showText) return;
 
   ctx.save();
   ctx.globalAlpha = a;
@@ -1651,18 +1936,614 @@ function drawOutroCard(
   ctx.restore();
 }
 
+function drawHourglass2027Backdrop(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  t = 0
+): void {
+  const cx = width * (0.5 + Math.sin(t * 0.35) * 0.06);
+  const cy = height * (0.5 + Math.cos(t * 0.28) * 0.05);
+  const maxR = Math.max(width, height) * 0.82;
+  const bg = ctx.createRadialGradient(cx, cy, maxR * 0.04, width * 0.5, height * 0.5, maxR);
+  bg.addColorStop(0, '#271b40');
+  bg.addColorStop(0.45, '#110d22');
+  bg.addColorStop(1, '#05040a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+
+  // Breathing champagne & rose-gold aurora glow behind the scene
+  const auraX = width * (0.5 + Math.sin(t * 0.48) * 0.14);
+  const auraY = height * (0.72 + Math.cos(t * 0.4) * 0.06);
+  const aura = ctx.createRadialGradient(auraX, auraY, 0, auraX, auraY, Math.min(width, height) * 0.62);
+  aura.addColorStop(0, `rgba(234, 186, 68, ${(0.2 + Math.sin(t * 1.1) * 0.05).toFixed(3)})`);
+  aura.addColorStop(0.55, 'rgba(148, 86, 36, 0.08)');
+  aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = aura;
+  ctx.fillRect(0, 0, width, height);
+
+  const roseX = width * (0.28 + Math.cos(t * 0.33) * 0.18);
+  const roseY = height * (0.22 + Math.sin(t * 0.42) * 0.08);
+  const rose = ctx.createRadialGradient(roseX, roseY, 0, roseX, roseY, Math.min(width, height) * 0.45);
+  rose.addColorStop(0, 'rgba(217, 119, 152, 0.14)');
+  rose.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = rose;
+  ctx.fillRect(0, 0, width, height);
+}
+
+function drawNewYearFirework(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  progress: number,
+  maxRadius: number,
+  colorHex: string,
+  s: number
+): void {
+  if (progress <= 0 || progress >= 1) return;
+  const ease = 1 - Math.pow(1 - progress, 3);
+  const fade = progress < 0.7 ? 1 : Math.max(0, (1 - progress) / 0.3);
+  const sparks = 18;
+
+  ctx.save();
+  for (let i = 0; i < sparks; i++) {
+    const ang = (i / sparks) * Math.PI * 2 + (bx * 0.01);
+    const rFactor = 0.65 + (i % 3) * 0.18;
+    const dist = ease * maxRadius * rFactor;
+    const drop = progress * progress * maxRadius * 0.28;
+    const px = bx + Math.cos(ang) * dist;
+    const py = by + Math.sin(ang) * dist + drop;
+    const prevDist = Math.max(0, dist - maxRadius * 0.14 * (1 - progress * 0.5));
+    const tx = bx + Math.cos(ang) * prevDist;
+    const ty = by + Math.sin(ang) * prevDist + drop * 0.72;
+
+    ctx.strokeStyle = colorHex;
+    ctx.globalAlpha = fade * 0.55;
+    ctx.lineWidth = Math.max(1, 2.2 * s * (1 - progress * 0.5));
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(px, py);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff9db';
+    ctx.globalAlpha = fade * 0.9;
+    ctx.beginPath();
+    ctx.arc(px, py, Math.max(1.1, (2.2 + (i % 2) * 0.9) * s * (1 - progress * 0.4)), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGoldenHourglass(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  hgW: number,
+  hgH: number,
+  sandProgress: number,
+  t: number,
+  transitionFlare: number
+): void {
+  const p = Math.max(0.02, Math.min(0.98, sandProgress));
+  const topFill = Math.max(0, 1 - p);
+  const botFill = Math.max(0, p);
+  const halfW = hgW * 0.5;
+  const halfH = hgH * 0.5;
+  const capH = Math.max(6, hgH * 0.068);
+  const glassTop = -halfH + capH;
+  const glassBot = halfH - capH;
+  const bulbHalfH = (glassBot - glassTop) * 0.5;
+  const neckW = Math.max(3, hgW * 0.075);
+
+  // Subtle floating levitation & gentle tilt wobble
+  const bobY = Math.sin(t * 2.1) * (hgH * 0.018);
+  const wobble = Math.sin(t * 1.15) * 0.028 + transitionFlare * Math.sin(t * 12) * 0.025;
+
+  ctx.save();
+  ctx.translate(cx, cy + bobY);
+
+  // Rotating golden clock / astrolabe dial behind hourglass
+  ctx.save();
+  const dialR = hgH * 0.62;
+  ctx.strokeStyle = 'rgba(246, 212, 118, 0.22)';
+  ctx.lineWidth = Math.max(1, hgW * 0.012);
+  ctx.beginPath();
+  ctx.arc(0, 0, dialR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.rotate(t * 0.22);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const inner = i % 3 === 0 ? dialR * 0.87 : dialR * 0.92;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255, 242, 184, 0.52)' : 'rgba(234, 179, 56, 0.28)';
+    ctx.lineWidth = i % 3 === 0 ? Math.max(1.4, hgW * 0.016) : Math.max(0.8, hgW * 0.01);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * dialR, Math.sin(a) * dialR);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Counter-rotating dotted orbit ring + traveling light bead
+  ctx.save();
+  ctx.rotate(-t * 0.45);
+  ctx.setLineDash([4, 9]);
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.24)';
+  ctx.lineWidth = Math.max(1, hgW * 0.01);
+  ctx.beginPath();
+  ctx.arc(0, 0, dialR * 1.12, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Traveling glowing orbit star
+  ctx.fillStyle = '#fff9d6';
+  ctx.shadowColor = '#f5c852';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(dialR * 1.12, 0, Math.max(2, hgW * 0.025), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+
+  // Ambient pulsing halo behind hourglass
+  const halo = ctx.createRadialGradient(0, 0, hgW * 0.08, 0, 0, hgH * 0.72);
+  const pulseGlow = 0.24 + Math.sin(t * 2.8) * 0.05 + transitionFlare * 0.28;
+  halo.addColorStop(0, `rgba(250, 212, 102, ${pulseGlow.toFixed(3)})`);
+  halo.addColorStop(0.55, `rgba(212, 162, 48, ${(0.09 + transitionFlare * 0.12).toFixed(3)})`);
+  halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, hgH * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Expanding golden shockwave ring on photo transitions
+  if (transitionFlare > 0.02) {
+    const waveR = hgH * (0.28 + (1 - transitionFlare) * 0.52);
+    ctx.strokeStyle = `rgba(255, 240, 178, ${(transitionFlare * 0.75).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.5, hgW * 0.024 * transitionFlare);
+    ctx.beginPath();
+    ctx.arc(0, 0, waveR, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.rotate(wobble);
+
+  const traceGlassPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-halfW * 0.84, glassTop);
+    ctx.bezierCurveTo(-halfW * 0.84, glassTop + bulbHalfH * 0.72, -neckW, -bulbHalfH * 0.14, -neckW, 0);
+    ctx.bezierCurveTo(-neckW, bulbHalfH * 0.14, -halfW * 0.84, glassBot - bulbHalfH * 0.72, -halfW * 0.84, glassBot);
+    ctx.lineTo(halfW * 0.84, glassBot);
+    ctx.bezierCurveTo(halfW * 0.84, glassBot - bulbHalfH * 0.72, neckW, bulbHalfH * 0.14, neckW, 0);
+    ctx.bezierCurveTo(neckW, -bulbHalfH * 0.14, halfW * 0.84, glassTop + bulbHalfH * 0.72, halfW * 0.84, glassTop);
+    ctx.closePath();
+  };
+
+  // Smoked glass base fill
+  traceGlassPath();
+  const glassGrad = ctx.createLinearGradient(-halfW, 0, halfW, 0);
+  glassGrad.addColorStop(0, 'rgba(255, 245, 214, 0.14)');
+  glassGrad.addColorStop(0.35, 'rgba(30, 26, 46, 0.58)');
+  glassGrad.addColorStop(0.75, 'rgba(18, 15, 32, 0.72)');
+  glassGrad.addColorStop(1, 'rgba(255, 232, 166, 0.16)');
+  ctx.fillStyle = glassGrad;
+  ctx.fill();
+
+  // Clip sand strictly inside glass silhouette
+  ctx.save();
+  traceGlassPath();
+  ctx.clip();
+
+  // Upper bulb golden sand draining over time with subtle ripple
+  if (topFill > 0.01) {
+    const sandTopY = -bulbHalfH * (0.1 + 0.84 * topFill);
+    const wave = Math.sin(t * 3.4) * hgH * 0.008;
+    const sandGrad = ctx.createLinearGradient(0, sandTopY, 0, 0);
+    sandGrad.addColorStop(0, '#fff2b8');
+    sandGrad.addColorStop(0.45, '#e8bc4a');
+    sandGrad.addColorStop(1, '#b8821b');
+    ctx.fillStyle = sandGrad;
+    ctx.beginPath();
+    ctx.moveTo(-halfW, sandTopY + wave);
+    ctx.quadraticCurveTo(0, sandTopY + hgH * 0.042, halfW, sandTopY - wave);
+    ctx.lineTo(halfW, 2);
+    ctx.lineTo(-halfW, 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Lower bulb conical golden sand pile filling up toward 2027
+  if (botFill > 0.01) {
+    const pileBaseY = glassBot;
+    const fillHeight = bulbHalfH * (0.12 + 0.82 * botFill);
+    const peakY = pileBaseY - fillHeight;
+    const pileGrad = ctx.createLinearGradient(0, peakY, 0, pileBaseY);
+    pileGrad.addColorStop(0, '#fff6cc');
+    pileGrad.addColorStop(0.35, '#f0c44f');
+    pileGrad.addColorStop(1, '#9f6b12');
+    ctx.fillStyle = pileGrad;
+    ctx.beginPath();
+    ctx.moveTo(-halfW * 0.92, pileBaseY + 2);
+    ctx.lineTo(-halfW * 0.88, pileBaseY - fillHeight * 0.56);
+    ctx.quadraticCurveTo(0, peakY - hgH * 0.025, halfW * 0.88, pileBaseY - fillHeight * 0.56);
+    ctx.lineTo(halfW * 0.92, pileBaseY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft bright shimmer + bouncing impact sparks on sand peak
+    const peakGlow = ctx.createRadialGradient(0, peakY, 0, 0, peakY, hgW * 0.25);
+    peakGlow.addColorStop(0, 'rgba(255, 250, 224, 0.92)');
+    peakGlow.addColorStop(1, 'rgba(255, 214, 102, 0)');
+    ctx.fillStyle = peakGlow;
+    ctx.beginPath();
+    ctx.arc(0, peakY, hgW * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff9d6';
+    for (let i = 0; i < 6; i++) {
+      const bp = (t * 2.8 + i * 0.17) % 1;
+      const dir = i % 2 === 0 ? 1 : -1;
+      const bx = dir * bp * hgW * (0.14 + (i % 3) * 0.04);
+      const by = peakY - Math.sin(bp * Math.PI) * hgH * 0.045;
+      ctx.globalAlpha = (1 - bp) * 0.85;
+      ctx.beginPath();
+      ctx.arc(bx, by, Math.max(0.9, hgW * 0.011), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Falling golden sand stream & animated sparkling grains
+  const streamEndY = glassBot - bulbHalfH * (0.12 + 0.82 * botFill);
+  if (streamEndY > 2) {
+    const streamW = Math.max(1.6, hgW * 0.025) * (1 + transitionFlare * 0.55);
+    const streamGrad = ctx.createLinearGradient(0, -2, 0, streamEndY);
+    streamGrad.addColorStop(0, '#fff9db');
+    streamGrad.addColorStop(0.5, '#f5c852');
+    streamGrad.addColorStop(1, 'rgba(255, 224, 130, 0.65)');
+    ctx.fillStyle = streamGrad;
+    ctx.fillRect(-streamW * 0.5, -2, streamW, streamEndY + 2);
+
+    ctx.fillStyle = '#fff9d6';
+    for (let i = 0; i < 12; i++) {
+      const phase = (t * 2.6 + i * 0.083) % 1;
+      const gy = phase * streamEndY;
+      const gx = Math.sin(t * 9.5 + i * 2.1) * (hgW * 0.026) * (0.35 + phase * 0.9);
+      const r = Math.max(1, hgW * (0.009 + (i % 2) * 0.004));
+      ctx.globalAlpha = 0.45 + 0.55 * (1 - phase);
+      ctx.beginPath();
+      ctx.arc(gx, gy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Diagonal animated glass sheen gliding across bulbs
+  const sheenX = -halfW * 1.4 + (((t * 0.28) % 1) * halfW * 2.8);
+  const sheen = ctx.createLinearGradient(sheenX - hgW * 0.16, 0, sheenX + hgW * 0.16, 0);
+  sheen.addColorStop(0, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.5, 'rgba(255,250,230,0.22)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(-halfW, glassTop, hgW, glassBot - glassTop);
+
+  // Specular glass highlight along left curve
+  ctx.strokeStyle = 'rgba(255, 252, 236, 0.45)';
+  ctx.lineWidth = Math.max(1.2, hgW * 0.024);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-halfW * 0.62, glassTop + bulbHalfH * 0.14);
+  ctx.quadraticCurveTo(-halfW * 0.58, glassTop + bulbHalfH * 0.62, -neckW * 1.45, -bulbHalfH * 0.12);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(-neckW * 1.45, bulbHalfH * 0.18);
+  ctx.quadraticCurveTo(-halfW * 0.58, glassBot - bulbHalfH * 0.52, -halfW * 0.64, glassBot - bulbHalfH * 0.14);
+  ctx.stroke();
+
+  ctx.restore(); // end glass clip
+
+  // Outer golden glass outline
+  traceGlassPath();
+  ctx.strokeStyle = 'rgba(246, 212, 118, 0.9)';
+  ctx.shadowColor = 'rgba(234, 179, 56, 0.6)';
+  ctx.shadowBlur = Math.max(9, hgW * 0.12);
+  ctx.lineWidth = Math.max(1.6, hgW * 0.024);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Delicate brass side pillars
+  const pillarGrad = ctx.createLinearGradient(0, -halfH, 0, halfH);
+  pillarGrad.addColorStop(0, '#fae08d');
+  pillarGrad.addColorStop(0.5, '#b6831e');
+  pillarGrad.addColorStop(1, '#fae08d');
+  ctx.strokeStyle = pillarGrad;
+  ctx.lineWidth = Math.max(2, hgW * 0.032);
+  const px = halfW * 0.9;
+  ctx.beginPath();
+  ctx.moveTo(-px, glassTop);
+  ctx.lineTo(-px, glassBot);
+  ctx.moveTo(px, glassTop);
+  ctx.lineTo(px, glassBot);
+  ctx.stroke();
+
+  // Ornate top and bottom gold caps with metallic highlight sweep
+  const capW = hgW * 1.06;
+  const drawCap = (y: number) => {
+    const shift = Math.sin(t * 2.1) * 0.18;
+    const cg = ctx.createLinearGradient(-capW / 2, y, capW / 2, y + capH);
+    cg.addColorStop(0, '#8d6414');
+    cg.addColorStop(Math.max(0.08, 0.28 + shift * 0.4), '#f9e18f');
+    cg.addColorStop(Math.min(0.92, 0.5 + shift * 0.4), '#fff9d6');
+    cg.addColorStop(0.76, '#d4a334');
+    cg.addColorStop(1, '#7a540e');
+    ctx.fillStyle = cg;
+    drawRoundedRect(ctx, -capW / 2, y, capW, capH, capH * 0.42);
+    ctx.fill();
+  };
+  drawCap(-halfH);
+  drawCap(halfH - capH);
+
+  // Brief golden flare at hourglass neck on photo transitions
+  if (transitionFlare > 0.02) {
+    const ng = ctx.createRadialGradient(0, 0, 0, 0, 0, hgW * 0.42 * (0.8 + transitionFlare * 0.4));
+    ng.addColorStop(0, `rgba(255, 250, 224, ${(transitionFlare * 0.95).toFixed(3)})`);
+    ng.addColorStop(0.45, `rgba(245, 198, 76, ${(transitionFlare * 0.48).toFixed(3)})`);
+    ng.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = ng;
+    ctx.beginPath();
+    ctx.arc(0, 0, hgW * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawHourglass2027Style(
+  ctx: CanvasRenderingContext2D,
+  photos: PhotoItem[],
+  slideState: SlideState,
+  layout: LayoutMetrics,
+  t: number,
+  kbAmount: number,
+  settings: ProjectSettings
+): void {
+  const { width, height, s, isLandscape } = layout;
+  const totalDur = Math.max(0.5, getTotalDuration(photos, settings));
+  const yearProgress = Math.max(0, Math.min(1, t / totalDur));
+  const transFlare = slideState.inTransition
+    ? Math.sin(Math.max(0, Math.min(1, slideState.transitionProgress)) * Math.PI)
+    : 0;
+
+  // Periodic background fireworks throughout the video + grand finale burst near 2027
+  const fwColors = ['#fde68a', '#f9a8d4', '#fff5cc', '#fbbf24'];
+  const fwCount = yearProgress > 0.78 ? 5 : 2;
+  for (let i = 0; i < fwCount; i++) {
+    const period = yearProgress > 0.78 ? 1.55 : 2.6;
+    const cycle = (t / period + i * (1 / fwCount)) % 1;
+    const fx = (((Math.sin(Math.floor(t / period + i * 0.7) * 71.3 + i * 43.1) * 43758.5) % 1) + 1) % 1;
+    const fy = (((Math.sin(Math.floor(t / period + i * 0.7) * 119.7 + i * 29.3) * 43758.5) % 1) + 1) % 1;
+    drawNewYearFirework(
+      ctx,
+      width * (0.14 + fx * 0.72),
+      height * (0.12 + fy * 0.62),
+      cycle,
+      Math.min(width, height) * (0.11 + (i % 2) * 0.045),
+      fwColors[i % fwColors.length],
+      s
+    );
+  }
+
+  // Twinkling background stardust + rising golden champagne bokeh embers
+  ctx.save();
+  for (let i = 0; i < 42; i++) {
+    const sx = (((Math.sin(i * 127.1 + 311.7) * 43758.5453) % 1) + 1) % 1 * width;
+    const sy = (((Math.sin(i * 269.5 + 183.3) * 43758.5453) % 1) + 1) % 1 * height;
+    const twinkle = 0.25 + 0.75 * Math.pow(Math.sin(t * (1.5 + (i % 5) * 0.45) + i * 1.7) * 0.5 + 0.5, 2);
+    const sr = (1.2 + (i % 3) * 1.2) * s;
+    ctx.fillStyle = i % 3 === 0 ? `rgba(255, 240, 178, ${(twinkle * 0.9).toFixed(3)})` : `rgba(255, 255, 255, ${(twinkle * 0.55).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Rising glowing bokeh orbs
+  for (let i = 0; i < 16; i++) {
+    const speed = 0.055 + (i % 4) * 0.022;
+    const phase = (t * speed + i * 0.19) % 1;
+    const bx = ((((Math.sin(i * 53.7) * 43758.5) % 1) + 1) % 1 + Math.sin(t * 0.9 + i) * 0.03) * width;
+    const by = (1.06 - phase * 1.12) * height;
+    const r = (4 + (i % 4) * 4.5) * s;
+    const fade = Math.sin(phase * Math.PI);
+    const g = ctx.createRadialGradient(bx, by, 0, bx, by, r);
+    g.addColorStop(0, `rgba(255, 243, 196, ${(fade * 0.42).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(234, 179, 56, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cascading golden confetti ribbons during final arrival into 2027
+  if (yearProgress > 0.8) {
+    const cFade = Math.min(1, (yearProgress - 0.8) / 0.12);
+    const paletteConf = ['#fde68a', '#f59e0b', '#fffbeb', '#f9a8d4'];
+    for (let i = 0; i < 28; i++) {
+      const cx = ((((Math.sin(i * 91.3) * 43758.5) % 1) + 1) % 1) * width + Math.sin(t * 2.4 + i) * 24 * s;
+      const cy = ((t * (0.18 + (i % 4) * 0.06) + i * 0.13) % 1.15 - 0.08) * height;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(t * (2.2 + (i % 3)) + i);
+      ctx.globalAlpha = cFade * 0.82;
+      ctx.fillStyle = paletteConf[i % paletteConf.length];
+      ctx.fillRect(-4 * s, -2 * s, 8 * s, 4 * s);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+
+  // Compute responsive photo card + hourglass geometry
+  let cardX: number;
+  let cardY: number;
+  let cardW: number;
+  let cardH: number;
+  let hgCx: number;
+  let hgCy: number;
+  let hgH: number;
+  let hgW: number;
+  let headerY: number;
+  let footerY: number;
+
+  if (isLandscape) {
+    cardW = width * 0.56;
+    cardH = height * 0.7;
+    cardX = width * 0.065;
+    cardY = (height - cardH) * 0.52;
+    hgCx = width * 0.81;
+    hgCy = height * 0.52;
+    hgH = height * 0.48;
+    hgW = hgH * 0.58;
+    headerY = hgCy - hgH * 0.74;
+    footerY = hgCy + hgH * 0.74;
+  } else {
+    const topSafe = settings.showBrandTitle ? height * 0.13 : height * 0.065;
+    headerY = topSafe + 20 * s;
+    cardW = width * 0.82;
+    cardH = height * 0.44;
+    cardX = (width - cardW) * 0.5;
+    cardY = headerY + 46 * s;
+    hgH = height * 0.21;
+    hgW = hgH * 0.62;
+    hgCx = width * 0.5;
+    hgCy = cardY + cardH + hgH * 0.72;
+    footerY = Math.min(height - 34 * s, hgCy + hgH * 0.74);
+  }
+
+  // Animated Year Header: 2026 -> 2027 (pulses into radiant FELIZ 2027!)
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const hdrX = isLandscape ? hgCx : width * 0.5;
+  const hdrPulse = 1 + Math.sin(t * 3.1) * 0.025 + (yearProgress > 0.9 ? Math.sin(t * 8) * 0.035 : 0);
+  const hdrFont = Math.round((isLandscape ? 42 : 46) * s);
+  ctx.translate(hdrX, headerY);
+  ctx.scale(hdrPulse, hdrPulse);
+  ctx.font = `italic 700 ${hdrFont}px Fraunces, Georgia, serif`;
+  ctx.fillStyle = '#fef3c7';
+  ctx.shadowColor = `rgba(234, 179, 56, ${(0.72 + Math.sin(t * 3) * 0.2).toFixed(3)})`;
+  ctx.shadowBlur = (22 + transFlare * 16) * s;
+  ctx.fillText(yearProgress > 0.92 ? '✦  2027  ✦' : '2026  →  2027', 0, 0);
+  ctx.restore();
+
+  // Golden-rimmed photo card
+  const radius = Math.max(8, Math.min(36, settings.styleOptions.cornerRadius || 20)) * s;
+  const fromPhoto = photos[slideState.fromIndex];
+  const toPhoto = photos[slideState.toIndex];
+  const current = photos[slideState.currentPhotoIndex];
+
+  ctx.save();
+  ctx.shadowColor = `rgba(218, 170, 52, ${(0.32 + Math.sin(t * 2.2) * 0.08 + transFlare * 0.3).toFixed(3)})`;
+  ctx.shadowBlur = 30 * s;
+  ctx.fillStyle = '#090712';
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, radius);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.save();
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, radius);
+  ctx.clip();
+  if (slideState.inTransition && fromPhoto && toPhoto && fromPhoto !== toPhoto) {
+    const p = slideState.easedProgress;
+    const mFrom = getClipMotionTransform(fromPhoto, 1, kbAmount);
+    const mTo = getClipMotionTransform(toPhoto, 0, kbAmount);
+    drawImageTransformed(ctx, fromPhoto, cardX, cardY, cardW, cardH, mFrom.zoom, mFrom.panRatioX);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, p));
+    drawImageTransformed(ctx, toPhoto, cardX, cardY, cardW, cardH, mTo.zoom, mTo.panRatioX);
+    ctx.restore();
+  } else if (current) {
+    const ratio = slideState.timeInPhoto / Math.max(0.01, slideState.photoDuration);
+    const m = getClipMotionTransform(current, ratio, kbAmount);
+    drawImageTransformed(ctx, current, cardX, cardY, cardW, cardH, m.zoom, m.panRatioX);
+  }
+  ctx.restore();
+
+  // Rotating champagne-gold border sheen gliding around the photo card
+  const angle = t * 0.85;
+  const bx1 = cardX + cardW * (0.5 + Math.cos(angle) * 0.65);
+  const by1 = cardY + cardH * (0.5 + Math.sin(angle) * 0.65);
+  const bx2 = cardX + cardW * (0.5 - Math.cos(angle) * 0.65);
+  const by2 = cardY + cardH * (0.5 - Math.sin(angle) * 0.65);
+  const borderGrad = ctx.createLinearGradient(bx1, by1, bx2, by2);
+  borderGrad.addColorStop(0, '#fff7cc');
+  borderGrad.addColorStop(0.35, '#d4a334');
+  borderGrad.addColorStop(0.65, '#8a5d10');
+  borderGrad.addColorStop(1, '#fff1b3');
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = Math.max(2, (settings.styleOptions.borderWidth || 3) * s);
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, radius);
+  ctx.stroke();
+  ctx.restore();
+
+  // Animated hourglass pouring time from 2026 into 2027
+  drawGoldenHourglass(ctx, hgCx, hgCy, hgW, hgH, yearProgress, t, transFlare);
+
+  // Subtle progress bar + animated label under the hourglass
+  ctx.save();
+  const barW = isLandscape ? width * 0.24 : width * 0.5;
+  const barH = Math.max(3, 5 * s);
+  const barX = hgCx - barW * 0.5;
+  const barY = footerY - 14 * s;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  drawRoundedRect(ctx, barX, barY, barW, barH, barH / 2);
+  ctx.fill();
+  const fillGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  fillGrad.addColorStop(0, '#d4a334');
+  fillGrad.addColorStop(1, '#fff6cc');
+  ctx.fillStyle = fillGrad;
+  const fillW = Math.max(barH, barW * yearProgress);
+  drawRoundedRect(ctx, barX, barY, fillW, barH, barH / 2);
+  ctx.fill();
+
+  // Glowing tip bead on progress bar
+  ctx.fillStyle = '#fff9d6';
+  ctx.shadowColor = '#f5c852';
+  ctx.shadowBlur = 10 * s;
+  ctx.beginPath();
+  ctx.arc(barX + fillW, barY + barH * 0.5, Math.max(2.5, barH * 0.85), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `600 ${Math.round((isLandscape ? 20 : 22) * s)}px 'Plus Jakarta Sans', system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(254, 243, 199, 0.94)';
+  const remainingSec = Math.max(0, Math.ceil((1 - yearProgress) * totalDur));
+  const label =
+    yearProgress > 0.92
+      ? 'FELIZ 2027!'
+      : yearProgress > 0.65 && remainingSec <= 10
+        ? `CONTAGEM • ${remainingSec}s PARA 2027`
+        : 'CONTAGEM PARA 2027';
+  ctx.fillText(label, hgCx, footerY + 12 * s);
+  ctx.restore();
+}
+
 function drawBackgroundForStyle(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
   settings: ProjectSettings,
-  assets: RenderAssets
+  assets: RenderAssets,
+  t = 0
 ): void {
   if (settings.visualStyle === 'original' && settings.background.mode === 'palette') {
     ctx.fillStyle = '#090b10';
     ctx.fillRect(0, 0, width, height);
+  } else if (settings.visualStyle === 'hourglass2027' && settings.background.mode === 'palette') {
+    drawHourglass2027Backdrop(ctx, width, height, t);
   } else {
-    drawBackground(ctx, width, height, settings, assets);
+    drawBackground(ctx, width, height, settings, assets, t);
   }
 }
 
@@ -1718,6 +2599,9 @@ function drawVisualStyleById(
       break;
     case 'mirror':
       drawMirrorStyle(ctx, photos, slideState, layout, kbAmount, palette.accentB, settings);
+      break;
+    case 'hourglass2027':
+      drawHourglass2027Style(ctx, photos, slideState, layout, t, kbAmount, settings);
       break;
     case 'carousel':
     default:
@@ -1776,10 +2660,10 @@ function applyCustomTransitionOverlay(
   };
 
   // Render complete styled frames (background + visualStyle) so transitions never glitch the layout
-  drawBackgroundForStyle(fCtx, layout.width, layout.height, settings, assets);
+  drawBackgroundForStyle(fCtx, layout.width, layout.height, settings, assets, t);
   drawVisualStyleById(fCtx, photos, fromState, layout, t, kbAmount, palette, settings);
 
-  drawBackgroundForStyle(tCtx, layout.width, layout.height, settings, assets);
+  drawBackgroundForStyle(tCtx, layout.width, layout.height, settings, assets, t);
   drawVisualStyleById(tCtx, photos, toState, layout, t, kbAmount, palette, settings);
 
   // Attempt GPU WebGL GLSL shader transition first
@@ -1963,7 +2847,7 @@ export function renderFrameAtTime(
   if (settings.showParticles) effectSet.add('particles');
   if (settings.showGhosts) effectSet.add('ghosts');
 
-  drawBackgroundForStyle(ctx, width, height, settings, assets);
+  drawBackgroundForStyle(ctx, width, height, settings, assets, t);
   drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'back');
 
   const energy = sampleAudioEnergy(assets.audioTrack ?? null, settings.audio, t);
@@ -1972,13 +2856,30 @@ export function renderFrameAtTime(
   }
 
   if (slideState.isIntro) {
-    drawIntroCard(ctx, settings, layout, slideState.introProgress, palette.accentA, palette.accentB);
+    drawIntroCard(
+      ctx,
+      settings,
+      layout,
+      slideState.introProgress,
+      palette.accentA,
+      palette.accentB,
+      assets.introImage
+    );
     drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
     return slideState;
   }
 
   if (slideState.isOutro) {
-    drawOutroCard(ctx, settings, layout, t, slideState.outroAlpha, palette.accentA, palette.accentB);
+    drawOutroCard(
+      ctx,
+      settings,
+      layout,
+      t,
+      slideState.outroAlpha,
+      palette.accentA,
+      palette.accentB,
+      assets.outroImage
+    );
     drawEffectsLayer(ctx, effectSet, width, height, t, layout.minDim, palette.particleHueRange, palette.accentA, palette.accentB, 'front');
     return slideState;
   }

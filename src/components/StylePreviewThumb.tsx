@@ -169,6 +169,36 @@ export function StylePreviewThumb({ styleId, palette }: StylePreviewThumbProps) 
           <rect x="20" y="34" width="48" height="12" rx="2" fill="#232d45" opacity="0.45" />
         </>
       )}
+
+      {styleId === 'hourglass2027' && (
+        <>
+          <rect x="0" y="0" width="88" height="52" fill="#0d0b1a" />
+          <rect x="10" y="8" width="40" height="36" rx="3" fill="#2a243d" stroke="#d4af37" strokeWidth="1.2" />
+          <rect x="14" y="12" width="32" height="28" rx="1.5" fill="#3b3257" opacity="0.85" />
+          <line x1="60" y1="9" x2="76" y2="9" stroke="#f6df8c" strokeWidth="2" strokeLinecap="round" />
+          <line x1="60" y1="43" x2="76" y2="43" stroke="#f6df8c" strokeWidth="2" strokeLinecap="round" />
+          <path
+            d="M62 11 C62 20, 68 23, 68 26 C68 29, 62 32, 62 41 L74 41 C74 32, 68 29, 68 26 C68 23, 74 20, 74 11 Z"
+            fill="#1f1b33"
+            stroke="#f0cd67"
+            strokeWidth="1.1"
+          />
+          <polygon points="64,18 72,18 68,24" fill="#e6b94c" />
+          <polygon points="63,40 73,40 68,32" fill="#f3cc64" />
+          <line x1="68" y1="24" x2="68" y2="33" stroke="#fff3c4" strokeWidth="0.9" />
+          <text
+            x="68"
+            y="7"
+            textAnchor="middle"
+            fill="#fae392"
+            fontSize="5"
+            fontWeight="700"
+            fontFamily="sans-serif"
+          >
+            2027
+          </text>
+        </>
+      )}
     </svg>
   );
 }
