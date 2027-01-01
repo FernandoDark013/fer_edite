@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Eye,
@@ -183,6 +183,8 @@ export function EditorWorkspace({
   const [tab, setTab] = useState<SidebarTab>('estilo');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const currentTimeRef = useRef(0);
+  currentTimeRef.current = currentTime;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
@@ -228,14 +230,21 @@ export function EditorWorkspace({
     return () => ro.disconnect();
   }, [expandPreview, isWideScreen]);
 
-  const totalDuration = getTotalDuration(photos, settings);
-  const dims = getCanvasDimensions(settings.aspectRatio, '720p');
-  const scaleFactor = dims.width > PREVIEW_MAX_WIDTH ? PREVIEW_MAX_WIDTH / dims.width : 1;
+  const totalDuration = useMemo(
+    () => getTotalDuration(photos, settings),
+    [photos, settings]
+  );
+  const dims = useMemo(
+    () => getCanvasDimensions(settings.aspectRatio, '720p'),
+    [settings.aspectRatio]
+  );
+  const maxPreviewWidth = expandPreview ? 1280 : 960;
+  const scaleFactor = dims.width > maxPreviewWidth ? maxPreviewWidth / dims.width : 1;
   const previewW = Math.round(dims.width * scaleFactor);
   const previewH = Math.round(dims.height * scaleFactor);
 
-  // Fit preview frame strictly inside available stage box with zero cropping
-  const stagePad = 24;
+  // Fit preview frame strictly inside available stage box with minimal margin
+  const stagePad = expandPreview ? 4 : 8;
   const availW = Math.max(120, stageBox.w - stagePad);
   const availH = Math.max(120, stageBox.h - stagePad);
   const fitScale = Math.min(availW / previewW, availH / previewH);
@@ -482,9 +491,15 @@ export function EditorWorkspace({
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.key === 'Escape' && shortcutsOpen) {
-        setShortcutsOpen(false);
-        return;
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (expandPreview) {
+          setExpandPreview(false);
+          return;
+        }
       }
       if (e.key === '?') {
         e.preventDefault();
@@ -576,6 +591,7 @@ export function EditorWorkspace({
     onRemovePhoto,
     currentTime,
     shortcutsOpen,
+    expandPreview,
   ]);
 
   // Drag free overlays directly over preview canvas
@@ -643,36 +659,110 @@ export function EditorWorkspace({
   const leftTabs = isWideScreen ? SIDEBAR_TABS.filter((t) => t.id !== 'foto') : SIDEBAR_TABS;
   const activeLeftTab: SidebarTab = isWideScreen && tab === 'foto' ? 'estilo' : tab;
 
-  const sharedPanelProps = {
-    settings,
-    onSettingsChange,
-    selectedPhoto,
-    selectedIndex,
-    photoCount: photos.length,
-    onUpdatePhotoCaption,
-    onUpdatePhotoDuration,
-    onUpdatePhotoAdjustments,
-    onUpdateClipProps,
-    onApplyColorToAll,
-    onApplyFitToAll,
-    onApplyTransitionToAll,
-    onSplitClipAtPlayhead: () => {
-      setIsPlaying(false);
-      onSplitClipAtTime(currentTime);
+  const handleSplitClipAtPlayhead = useCallback(() => {
+    setIsPlaying(false);
+    onSplitClipAtTime(currentTimeRef.current);
+  }, [onSplitClipAtTime]);
+
+  const handleSeek = useCallback((t: number) => {
+    setIsPlaying(false);
+    setCurrentTime(t);
+  }, []);
+
+  const handleSelectClipFromTimeline = useCallback(
+    (i: number) => {
+      jumpToPhoto(i);
+      if (!isWideScreen && tab !== 'foto' && window.innerWidth >= 768 && !expandPreview) {
+        setTab('foto');
+      }
     },
-    onDuplicatePhoto,
-    onUploadBgImage,
-    onUploadWatermark,
-    onUploadIntroImage,
-    onUploadOutroImage,
-    audioTrack,
-    onUploadAudio,
-    onRemoveAudio,
-    onSyncPhotosToAudio,
-    onSyncPhotosToBeats,
-    selectedOverlayId,
-    onSelectOverlayId: setSelectedOverlayId,
-  };
+    [jumpToPhoto, isWideScreen, tab, expandPreview]
+  );
+
+  const handleAddMedia = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleResizePhoto = useCallback(
+    (index: number, dur: number) => onUpdatePhotoDuration(index, dur),
+    [onUpdatePhotoDuration]
+  );
+
+  const handleTrimVideo = useCallback(
+    (index: number, trimStart: number, trimEnd: number) =>
+      onUpdateClipProps(index, { trimStart, trimEnd }),
+    [onUpdateClipProps]
+  );
+
+  const handleUpdateTransition = useCallback(
+    (
+      targetIdx: number,
+      transitionIn: PhotoAdjustments['transitionIn'],
+      transitionDuration?: number
+    ) => onUpdatePhotoAdjustments(targetIdx, { transitionIn, transitionDuration }),
+    [onUpdatePhotoAdjustments]
+  );
+
+  const handlePreviewTransition = useCallback((timeSec: number) => {
+    setCurrentTime(timeSec);
+    setIsPlaying(true);
+  }, []);
+
+  const sharedPanelProps = useMemo(
+    () => ({
+      settings,
+      onSettingsChange,
+      selectedPhoto,
+      selectedIndex,
+      photoCount: photos.length,
+      onUpdatePhotoCaption,
+      onUpdatePhotoDuration,
+      onUpdatePhotoAdjustments,
+      onUpdateClipProps,
+      onApplyColorToAll,
+      onApplyFitToAll,
+      onApplyTransitionToAll,
+      onSplitClipAtPlayhead: handleSplitClipAtPlayhead,
+      onDuplicatePhoto,
+      onUploadBgImage,
+      onUploadWatermark,
+      onUploadIntroImage,
+      onUploadOutroImage,
+      audioTrack,
+      onUploadAudio,
+      onRemoveAudio,
+      onSyncPhotosToAudio,
+      onSyncPhotosToBeats,
+      selectedOverlayId,
+      onSelectOverlayId: setSelectedOverlayId,
+    }),
+    [
+      settings,
+      onSettingsChange,
+      selectedPhoto,
+      selectedIndex,
+      photos.length,
+      onUpdatePhotoCaption,
+      onUpdatePhotoDuration,
+      onUpdatePhotoAdjustments,
+      onUpdateClipProps,
+      onApplyColorToAll,
+      onApplyFitToAll,
+      onApplyTransitionToAll,
+      handleSplitClipAtPlayhead,
+      onDuplicatePhoto,
+      onUploadBgImage,
+      onUploadWatermark,
+      onUploadIntroImage,
+      onUploadOutroImage,
+      audioTrack,
+      onUploadAudio,
+      onRemoveAudio,
+      onSyncPhotosToAudio,
+      onSyncPhotosToBeats,
+      selectedOverlayId,
+    ]
+  );
 
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -706,7 +796,7 @@ export function EditorWorkspace({
 
       {/* Left Tabbed Control Sidebar — docked on md+ (768px+) */}
       <aside
-        className={`fixed top-14 bottom-0 left-0 z-30 flex w-[296px] shrink-0 flex-col border-r border-[#1F2431] bg-[#10131A] transition-transform duration-200 ${
+        className={`fixed top-12 bottom-0 left-0 z-30 flex w-[260px] shrink-0 flex-col border-r border-[#1F2431] bg-[#10131A] transition-transform duration-200 ${
           expandPreview
             ? 'md:hidden'
             : 'md:static md:top-auto md:z-auto md:translate-x-0'
@@ -763,7 +853,7 @@ export function EditorWorkspace({
       {/* Main Column */}
       <main className="flex min-w-0 flex-1 flex-col bg-[#0B0D12]">
         {/* Toolbar */}
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[#1F2431] bg-[#10131A] px-3 sm:px-4">
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#1F2431] bg-[#10131A] px-2.5 sm:px-3">
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -879,9 +969,9 @@ export function EditorWorkspace({
             </button>
             <button
               onClick={() => setExpandPreview((v) => !v)}
-              title={expandPreview ? 'Mostrar painéis laterais' : 'Expandir preview'}
-              aria-label={expandPreview ? 'Mostrar painéis laterais' : 'Expandir preview'}
-              className={`hidden h-8 w-8 items-center justify-center rounded-md md:flex ${
+              title={expandPreview ? 'Restaurar editor (Esc)' : 'Aumentar tela de visualização'}
+              aria-label={expandPreview ? 'Restaurar editor' : 'Aumentar tela de visualização'}
+              className={`flex h-8 w-8 items-center justify-center rounded-md ${
                 expandPreview
                   ? 'bg-cyan-500/20 text-cyan-300'
                   : 'text-[#9DA7B8] hover:bg-[#1C2230] hover:text-white'
@@ -909,7 +999,9 @@ export function EditorWorkspace({
         {/* Canvas Stage */}
         <div
           ref={stageContainerRef}
-          className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 transition-colors ${
+          className={`relative flex min-h-0 flex-1 items-center justify-center overflow-hidden transition-colors ${
+            expandPreview ? 'p-0.5' : 'p-1'
+          } ${
             isDraggingFiles ? 'bg-cyan-500/10' : 'bg-[#090B10]'
           }`}
           onDragOver={(e) => {
@@ -1054,7 +1146,7 @@ export function EditorWorkspace({
 
         {/* Pro NLE Transport Bar */}
         {photos.length > 0 && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#1F2431] bg-[#10131A] px-3 py-1.5 sm:px-4">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#1F2431] bg-[#10131A] px-3 py-1 sm:px-4">
             <div className="flex items-center gap-1">
               <button
                 onClick={() => jumpToPhoto(selectedIndex - 1)}
@@ -1147,50 +1239,36 @@ export function EditorWorkspace({
         )}
 
         {/* Proportional Multi-Track Pro Timeline */}
-        <ProTimeline
-          photos={photos}
-          selectedIndex={selectedIndex}
-          settings={settings}
-          audioTrack={audioTrack}
-          currentTime={currentTime}
-          totalDuration={totalDuration}
-          onSeek={(t) => {
-            setIsPlaying(false);
-            setCurrentTime(t);
-          }}
-          onSelectClip={(i) => {
-            jumpToPhoto(i);
-            if (!isWideScreen && tab !== 'foto' && window.innerWidth >= 768 && !expandPreview) {
-              setTab('foto');
-            }
-          }}
-          onReorderPhotos={onReorderPhotos}
-          onRemovePhoto={onRemovePhoto}
-          onDuplicatePhoto={onDuplicatePhoto}
-          onSplitAtPlayhead={() => {
-            setIsPlaying(false);
-            onSplitClipAtTime(currentTime);
-          }}
-          onReverseTimeline={onReverseTimeline}
-          onClearAll={onClearAll}
-          onAddMedia={() => fileInputRef.current?.click()}
-          onResizePhoto={(index, dur) => onUpdatePhotoDuration(index, dur)}
-          onTrimVideo={(index, trimStart, trimEnd) => onUpdateClipProps(index, { trimStart, trimEnd })}
-          onUpdateTransition={(targetIdx, transitionIn, transitionDuration) =>
-            onUpdatePhotoAdjustments(targetIdx, { transitionIn, transitionDuration })
-          }
-          onApplyTransitionToAll={onApplyTransitionToAll}
-          onPreviewTransition={(timeSec) => {
-            setCurrentTime(timeSec);
-            setIsPlaying(true);
-          }}
-        />
+        {!expandPreview && (
+          <ProTimeline
+            photos={photos}
+            selectedIndex={selectedIndex}
+            settings={settings}
+            audioTrack={audioTrack}
+            currentTime={currentTime}
+            totalDuration={totalDuration}
+            onSeek={handleSeek}
+            onSelectClip={handleSelectClipFromTimeline}
+            onReorderPhotos={onReorderPhotos}
+            onRemovePhoto={onRemovePhoto}
+            onDuplicatePhoto={onDuplicatePhoto}
+            onSplitAtPlayhead={handleSplitClipAtPlayhead}
+            onReverseTimeline={onReverseTimeline}
+            onClearAll={onClearAll}
+            onAddMedia={handleAddMedia}
+            onResizePhoto={handleResizePhoto}
+            onTrimVideo={handleTrimVideo}
+            onUpdateTransition={handleUpdateTransition}
+            onApplyTransitionToAll={onApplyTransitionToAll}
+            onPreviewTransition={handlePreviewTransition}
+          />
+        )}
       </main>
 
       {/* Dedicated Right Ajustes Inspector — always visible on xl+ (1280px+) */}
       {isWideScreen && !expandPreview && (
-        <aside className="flex w-[308px] shrink-0 flex-col border-l border-[#1F2431] bg-[#10131A]">
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#1F2431] bg-[#0D1016] px-4">
+        <aside className="flex w-[264px] shrink-0 flex-col border-l border-[#1F2431] bg-[#10131A]">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#1F2431] bg-[#0D1016] px-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-white">
               <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-400" />
               <span>Ajustes</span>

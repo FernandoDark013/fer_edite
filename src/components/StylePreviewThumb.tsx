@@ -1,3 +1,4 @@
+import React from 'react';
 import type { PaletteSpec } from '../lib/palettes';
 import type { VisualStyle } from '../types/editor';
 
@@ -10,7 +11,10 @@ interface StylePreviewThumbProps {
  * Compact schematic preview SVG representing each visual style layout
  * tinted with the user's currently selected color palette.
  */
-export function StylePreviewThumb({ styleId, palette }: StylePreviewThumbProps) {
+export const StylePreviewThumb = React.memo(function StylePreviewThumb({
+  styleId,
+  palette,
+}: StylePreviewThumbProps) {
   const { bgStops, accentA, accentB } = palette;
   const gradId = `sp-${styleId}`;
 
@@ -199,6 +203,111 @@ export function StylePreviewThumb({ styleId, palette }: StylePreviewThumbProps) 
           </text>
         </>
       )}
+
+      {styleId === 'kenburns' && (
+        <>
+          <rect x="0" y="0" width="88" height="52" rx="4" fill="#1e2940" />
+          <path d="M12 43 L34 19 L51 34 L63 23 L78 43 Z" fill="#334366" />
+          <circle cx="64" cy="14" r="5" fill={accentB} fillOpacity="0.65" />
+          <path d="M8 12 V7 H14 M80 12 V7 H74 M8 40 V45 H14 M80 40 V45 H74" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1.2" strokeLinecap="round" />
+        </>
+      )}
+
+      {styleId === 'glasscard' && (
+        <>
+          <rect x="0" y="0" width="88" height="52" rx="4" fill="#1c2438" opacity="0.9" />
+          <circle cx="20" cy="16" r="14" fill={accentA} fillOpacity="0.24" />
+          <circle cx="68" cy="38" r="16" fill={accentB} fillOpacity="0.24" />
+          <rect x="9" y="5" width="70" height="42" rx="5" fill="rgba(255,255,255,0.10)" stroke="rgba(255,255,255,0.32)" strokeWidth="1" />
+          <rect x="13" y="8" width="62" height="36" rx="3" fill="#2f3c5a" />
+          <line x1="20" y1="8" x2="36" y2="44" stroke="rgba(255,255,255,0.18)" strokeWidth="5" />
+        </>
+      )}
+
+      {styleId === 'storyframe' && (
+        <>
+          <rect x="6" y="3.5" width="76" height="45" rx="4.5" fill="#2b3650" stroke={accentB} strokeOpacity="0.85" strokeWidth="1.2" />
+          <rect x="12" y="7" width="14" height="1.8" rx="0.9" fill="#ffffff" />
+          <rect x="28" y="7" width="14" height="1.8" rx="0.9" fill="#ffffff" fillOpacity="0.55" />
+          <rect x="44" y="7" width="14" height="1.8" rx="0.9" fill="#ffffff" fillOpacity="0.3" />
+          <rect x="60" y="7" width="14" height="1.8" rx="0.9" fill="#ffffff" fillOpacity="0.3" />
+          <path d="M18 41 L36 22 L51 35 L60 26 L72 41 Z" fill="#3a496a" />
+        </>
+      )}
+
+      {styleId === 'gallery' && (
+        <>
+          <rect x="8" y="3.5" width="72" height="45" rx="1.5" fill="#f3f1eb" />
+          <rect x="12" y="7" width="64" height="33" fill="#2b354d" />
+          <path d="M22 36 L38 20 L52 32 L61 24 L69 36 Z" fill="#3c4b6b" />
+          <rect x="12" y="43" width="16" height="2" rx="1" fill="#27272a" fillOpacity="0.6" />
+          <rect x="64" y="43" width="12" height="2" rx="1" fill={accentA} />
+        </>
+      )}
+
+      {styleId === 'parallax' && (
+        <>
+          <rect x="2" y="4" width="84" height="44" rx="3" fill="#182034" opacity="0.85" />
+          <rect x="10" y="8" width="68" height="36" rx="4" fill="#242f49" stroke={accentA} strokeOpacity="0.45" strokeWidth="1" />
+          <rect x="16" y="6" width="58" height="39" rx="4" fill="#324161" stroke={accentB} strokeWidth="1.4" />
+        </>
+      )}
+
+      {styleId === 'lightglow' && (
+        <>
+          <rect x="8" y="5" width="72" height="42" rx="7" fill={accentA} fillOpacity="0.32" />
+          <rect x="11" y="7" width="66" height="38" rx="5.5" fill={accentB} fillOpacity="0.35" />
+          <rect x="13" y="8" width="62" height="36" rx="4.5" fill="#2c3957" stroke={accentB} strokeWidth="1.3" />
+          <line x1="28" y1="8" x2="48" y2="44" stroke="#ffffff" strokeOpacity="0.2" strokeWidth="6" />
+        </>
+      )}
+
+      {styleId === 'morph' && (
+        <>
+          <rect x="0" y="0" width="88" height="52" rx="4" fill="#1b2438" />
+          <path d="M0 0 H52 C38 14, 58 28, 36 52 H0 Z" fill={accentA} fillOpacity="0.48" />
+          <path d="M88 0 H48 C34 16, 56 30, 34 52 H88 Z" fill={accentB} fillOpacity="0.42" />
+          <path d="M49 0 C35 16, 57 30, 35 52" fill="none" stroke="#ffffff" strokeOpacity="0.65" strokeWidth="1.5" />
+          <path d="M44 0 C30 16, 52 30, 30 52" fill="none" stroke={accentB} strokeOpacity="0.55" strokeWidth="1" />
+        </>
+      )}
+
+      {styleId === 'grid3' && (
+        <>
+          <rect x="5" y="4" width="46" height="44" rx="2.5" fill="#324161" stroke={accentB} strokeWidth="1.3" />
+          <rect x="54" y="4" width="29" height="20.5" rx="2" fill="#252f47" stroke={accentA} strokeWidth="0.9" />
+          <rect x="54" y="27.5" width="29" height="20.5" rx="2" fill="#252f47" stroke="rgba(255,255,255,0.35)" strokeWidth="0.9" />
+        </>
+      )}
+
+      {styleId === 'grid2x2' && (
+        <>
+          <rect x="6" y="4" width="36.5" height="20.5" rx="2.2" fill="#324161" stroke={accentB} strokeWidth="1.3" />
+          <rect x="45.5" y="4" width="36.5" height="20.5" rx="2.2" fill="#252f47" stroke="rgba(255,255,255,0.32)" strokeWidth="0.9" />
+          <rect x="6" y="27.5" width="36.5" height="20.5" rx="2.2" fill="#252f47" stroke="rgba(255,255,255,0.32)" strokeWidth="0.9" />
+          <rect x="45.5" y="27.5" width="36.5" height="20.5" rx="2.2" fill="#2c3854" stroke={accentA} strokeWidth="0.9" />
+        </>
+      )}
+
+      {styleId === 'grid6' && (
+        <>
+          {[0, 1, 2].map((col) =>
+            [0, 1].map((row) => (
+              <rect
+                key={`${col}-${row}`}
+                x={6 + col * 26}
+                y={4 + row * 23}
+                width="23.5"
+                height="20.5"
+                rx="1.8"
+                fill={col === 0 && row === 0 ? '#354566' : '#252f47'}
+                stroke={col === 0 && row === 0 ? accentB : 'rgba(255,255,255,0.28)'}
+                strokeWidth={col === 0 && row === 0 ? '1.2' : '0.8'}
+              />
+            ))
+          )}
+        </>
+      )}
     </svg>
   );
-}
+});

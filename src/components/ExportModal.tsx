@@ -1,5 +1,13 @@
-import { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Image as ImageIcon, Loader2, Film, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  X,
+} from 'lucide-react';
 import type {
   AspectRatio,
   ExportConfig,
@@ -14,6 +22,7 @@ import {
   isMp4ExportSupported,
   isWebmFallbackSupported,
 } from '../lib/exporter';
+import { SegmentedControl, StudioSlider, ToggleRow } from './panels/InspectorControls';
 
 interface ExportModalProps {
   open: boolean;
@@ -53,11 +62,27 @@ export function ExportModal({
   const [imgRes, setImgRes] = useState<ResolutionPreset>('1080p');
   const [imgQuality, setImgQuality] = useState(92);
 
+  const isBusy =
+    progress.status === 'preparing' ||
+    progress.status === 'rendering' ||
+    progress.status === 'finalizing';
+
+  useEffect(() => {
+    if (!open || isBusy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, isBusy, onClose]);
+
+  const mp4Ok = useMemo(() => (open ? isMp4ExportSupported() : false), [open]);
+  const webmOk = useMemo(() => (open ? isWebmFallbackSupported() : false), [open]);
+
   if (!open) return null;
 
-  const mp4Ok = isMp4ExportSupported();
-  const webmOk = isWebmFallbackSupported();
-  const dims = getCanvasDimensions(aspectRatio, config.resolution);
+  const activeRes = exportTab === 'image' ? imgRes : config.resolution;
+  const dims = getCanvasDimensions(aspectRatio, activeRes);
   const estFrames = Math.max(1, Math.ceil(durationSec * config.fps));
   const estSizeMb = estimateExportSizeMb(
     dims.width,
@@ -66,41 +91,43 @@ export function ExportModal({
     durationSec,
     hasAudioTrack && config.includeAudio
   );
-  const isBusy =
-    progress.status === 'preparing' ||
-    progress.status === 'rendering' ||
-    progress.status === 'finalizing';
 
   const handleFormat = (format: ExportFormat) => {
+    if (format === 'mp4' && !mp4Ok) return;
+    if (format === 'webm' && !webmOk) return;
     onConfigChange({ ...config, format });
-  };
-
-  const handleResolution = (resolution: ResolutionPreset) => {
-    onConfigChange({ ...config, resolution });
   };
 
   return (
     <div
+      onClick={() => {
+        if (!isBusy) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="export-modal-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-[#282F3E] bg-[#12151D] p-6">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-xl border border-[#282F3E] bg-[#12151D] p-6"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 id="export-modal-title" className="text-lg font-semibold text-white">
-              Exportar vídeo
+              {exportTab === 'image' ? 'Exportar foto' : 'Exportar vídeo'}
             </h2>
             <p className="mt-1 font-mono text-xs tabular-nums text-[#8B95A7]">
-              {photoCount} clipe{photoCount === 1 ? '' : 's'} · {durationSec.toFixed(1)}s · {dims.width}×{dims.height}
+              {photoCount} clipe{photoCount === 1 ? '' : 's'} · {durationSec.toFixed(1)}s ·{' '}
+              {dims.width}×{dims.height}
             </p>
           </div>
           {!isBusy && (
             <button
+              type="button"
               onClick={onClose}
               aria-label="Fechar janela de exportação"
-              className="rounded-lg p-1.5 text-[#8B95A7] transition-colors hover:bg-[#1E2433] hover:text-white"
+              className="rounded-lg p-1.5 text-[#8B95A7] transition-colors hover:bg-[#1E2433] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan-400"
             >
               <X className="h-4 w-4" />
             </button>
@@ -110,105 +137,87 @@ export function ExportModal({
         {!isBusy && progress.status !== 'done' && (
           <div className="mt-4 grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
             <button
+              type="button"
               onClick={() => setExportTab('video')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
-                exportTab === 'video' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                exportTab === 'video'
+                  ? 'bg-[#222838] text-white'
+                  : 'text-[#8B95A7] hover:text-white'
               }`}
             >
-              <Film className="h-3.5 w-3.5" />
+              <Film className="h-3.5 w-3.5 shrink-0" />
               Vídeo (MP4/WebM)
             </button>
             <button
+              type="button"
               onClick={() => setExportTab('image')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors ${
-                exportTab === 'image' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                exportTab === 'image'
+                  ? 'bg-[#222838] text-white'
+                  : 'text-[#8B95A7] hover:text-white'
               }`}
             >
-              <ImageIcon className="h-3.5 w-3.5" />
+              <ImageIcon className="h-3.5 w-3.5 shrink-0" />
               Foto (PNG/JPG)
             </button>
           </div>
         )}
 
         {!isBusy && progress.status !== 'done' && exportTab === 'image' && (
-          <div className="mt-5 space-y-5">
-            <div>
-              <label className="text-xs font-medium text-[#9DA7B8]">Formato da imagem</label>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
-                <button
-                  onClick={() => setImgFormat('png')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                    imgFormat === 'png' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  PNG (Sem perda)
-                </button>
-                <button
-                  onClick={() => setImgFormat('jpeg')}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
-                    imgFormat === 'jpeg' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  JPG (Compacto)
-                </button>
-              </div>
+          <div className="mt-5 space-y-4">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[#9DA7B8]">
+                Formato da imagem
+              </span>
+              <SegmentedControl
+                options={[
+                  { value: 'png' as ImageExportFormat, label: 'PNG (Sem perda)' },
+                  { value: 'jpeg' as ImageExportFormat, label: 'JPG (Compacto)' },
+                ]}
+                value={imgFormat}
+                onChange={setImgFormat}
+                columns={2}
+                ariaLabel="Formato da imagem"
+              />
             </div>
 
-            <div>
-              <label className="text-xs font-medium text-[#9DA7B8]">Resolução</label>
-              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
-                <button
-                  onClick={() => setImgRes('720p')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    imgRes === '720p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  720p
-                </button>
-                <button
-                  onClick={() => setImgRes('1080p')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    imgRes === '1080p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  1080p HD
-                </button>
-                <button
-                  onClick={() => setImgRes('4k')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    imgRes === '4k' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  4K
-                </button>
-              </div>
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[#9DA7B8]">Resolução</span>
+              <SegmentedControl
+                options={[
+                  { value: '720p' as ResolutionPreset, label: '720p' },
+                  { value: '1080p' as ResolutionPreset, label: '1080p HD' },
+                  { value: '4k' as ResolutionPreset, label: '4K' },
+                ]}
+                value={imgRes}
+                onChange={setImgRes}
+                columns={3}
+                ariaLabel="Resolução da imagem"
+              />
             </div>
 
             {imgFormat === 'jpeg' && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-[#9DA7B8]">Qualidade JPG</span>
-                  <span className="font-mono tabular-nums text-white">{imgQuality}%</span>
-                </div>
-                <input
-                  type="range"
-                  className="studio-slider w-full"
-                  min={20}
-                  max={100}
-                  value={imgQuality}
-                  onChange={(e) => setImgQuality(parseInt(e.target.value, 10))}
-                />
-              </div>
+              <StudioSlider
+                label="Qualidade JPG"
+                value={imgQuality}
+                defaultValue={92}
+                min={20}
+                max={100}
+                unit="%"
+                onChange={setImgQuality}
+              />
             )}
 
             <div className="flex gap-2.5 pt-2">
               <button
+                type="button"
                 onClick={onClose}
                 className="flex-1 rounded-lg bg-[#1A1F2B] px-4 py-2.5 text-sm font-medium text-[#C6CEDB] transition-colors hover:bg-[#242B3B]"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onExportImage({
                     format: imgFormat,
@@ -218,9 +227,9 @@ export function ExportModal({
                   onClose();
                 }}
                 disabled={photoCount === 0}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-45"
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-rose-500 disabled:opacity-45"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 Baixar {imgFormat === 'jpeg' ? 'JPG' : 'PNG'}
               </button>
             </div>
@@ -228,27 +237,31 @@ export function ExportModal({
         )}
 
         {!isBusy && progress.status !== 'done' && exportTab === 'video' && (
-          <div className="mt-5 space-y-5">
-            <div>
-              <label className="text-xs font-medium text-[#9DA7B8]">Formato de arquivo</label>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
+          <div className="mt-5 space-y-4">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[#9DA7B8]">
+                Formato de arquivo
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
                 <button
+                  type="button"
                   onClick={() => handleFormat('mp4')}
                   disabled={!mp4Ok}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                     config.format === 'mp4'
-                      ? 'bg-[#222838] text-white'
+                      ? 'bg-[#22293A] text-white'
                       : 'text-[#8B95A7] hover:text-white disabled:cursor-not-allowed disabled:opacity-40'
                   }`}
                 >
                   MP4 (H.264)
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleFormat('webm')}
                   disabled={!webmOk}
-                  className={`rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
                     config.format === 'webm'
-                      ? 'bg-[#222838] text-white'
+                      ? 'bg-[#22293A] text-white'
                       : 'text-[#8B95A7] hover:text-white disabled:cursor-not-allowed disabled:opacity-40'
                   }`}
                 >
@@ -256,93 +269,69 @@ export function ExportModal({
                 </button>
               </div>
               {!mp4Ok && (
-                <p className="mt-2 text-xs text-amber-400">
+                <p className="text-xs text-amber-400">
                   WebCodecs H.264 indisponível. Usando WebM automaticamente.
                 </p>
               )}
             </div>
 
-            <div>
-              <label className="text-xs font-medium text-[#9DA7B8]">Resolução</label>
-              <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg bg-[#0B0D12] p-1">
-                <button
-                  onClick={() => handleResolution('720p')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    config.resolution === '720p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  720p
-                </button>
-                <button
-                  onClick={() => handleResolution('1080p')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    config.resolution === '1080p' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  1080p HD
-                </button>
-                <button
-                  onClick={() => handleResolution('4k')}
-                  className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                    config.resolution === '4k' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                  }`}
-                >
-                  4K Ultra
-                </button>
-              </div>
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-[#9DA7B8]">Resolução</span>
+              <SegmentedControl
+                options={[
+                  { value: '720p' as ResolutionPreset, label: '720p' },
+                  { value: '1080p' as ResolutionPreset, label: '1080p HD' },
+                  { value: '4k' as ResolutionPreset, label: '4K Ultra' },
+                ]}
+                value={config.resolution}
+                onChange={(resolution) => onConfigChange({ ...config, resolution })}
+                columns={3}
+                ariaLabel="Resolução do vídeo"
+              />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-medium text-[#9DA7B8]">Taxa de quadros</label>
-                <div className="mt-2 grid grid-cols-3 gap-1 rounded-lg bg-[#0B0D12] p-1">
-                  {([24, 30, 60] as const).map((fps) => (
-                    <button
-                      key={fps}
-                      onClick={() => onConfigChange({ ...config, fps })}
-                      className={`rounded-md px-1.5 py-2 font-mono text-xs tabular-nums transition-colors ${
-                        config.fps === fps ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                      }`}
-                    >
-                      {fps}
-                    </button>
-                  ))}
-                </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[#9DA7B8]">
+                  Taxa de quadros
+                </span>
+                <SegmentedControl
+                  options={[
+                    { value: 24 as 24 | 30 | 60, label: '24' },
+                    { value: 30 as 24 | 30 | 60, label: '30' },
+                    { value: 60 as 24 | 30 | 60, label: '60' },
+                  ]}
+                  value={config.fps}
+                  onChange={(fps) => onConfigChange({ ...config, fps })}
+                  columns={3}
+                  mono
+                  ariaLabel="Taxa de quadros"
+                />
               </div>
 
-              <div>
-                <label className="text-xs font-medium text-[#9DA7B8]">Qualidade</label>
-                <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-[#0B0D12] p-1">
-                  <button
-                    onClick={() => onConfigChange({ ...config, quality: 'standard' })}
-                    className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                      config.quality === 'standard' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                    }`}
-                  >
-                    Padrão
-                  </button>
-                  <button
-                    onClick={() => onConfigChange({ ...config, quality: 'high' })}
-                    className={`rounded-md px-2 py-2 text-xs font-medium transition-colors ${
-                      config.quality === 'high' ? 'bg-[#222838] text-white' : 'text-[#8B95A7] hover:text-white'
-                    }`}
-                  >
-                    Alta
-                  </button>
-                </div>
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[#9DA7B8]">Qualidade</span>
+                <SegmentedControl
+                  options={[
+                    { value: 'standard' as 'standard' | 'high', label: 'Padrão' },
+                    { value: 'high' as 'standard' | 'high', label: 'Alta' },
+                  ]}
+                  value={config.quality}
+                  onChange={(quality) => onConfigChange({ ...config, quality })}
+                  columns={2}
+                  ariaLabel="Qualidade de exportação"
+                />
               </div>
             </div>
 
             {hasAudioTrack && (
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-[#232938] bg-[#0F1219] px-3 py-2.5 text-xs text-[#D8DEE9]">
-                <span>Incluir áudio no vídeo</span>
-                <input
-                  type="checkbox"
+              <div className="rounded-lg border border-[#232938] bg-[#0F1219] px-3 py-2.5">
+                <ToggleRow
+                  label="Incluir áudio no vídeo"
                   checked={config.includeAudio}
-                  onChange={(e) => onConfigChange({ ...config, includeAudio: e.target.checked })}
-                  className="h-4 w-4 accent-cyan-400"
+                  onChange={(includeAudio) => onConfigChange({ ...config, includeAudio })}
                 />
-              </label>
+              </div>
             )}
 
             {progress.status === 'error' && (
@@ -352,7 +341,7 @@ export function ExportModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between border-t border-[#222734] pt-4 text-xs text-[#8B95A7]">
+            <div className="flex items-center justify-between border-t border-[#222734] pt-3.5 text-xs text-[#8B95A7]">
               <span className="font-mono tabular-nums">
                 {estFrames} quadros · ~{estSizeMb.toFixed(1)} MB
               </span>
@@ -361,17 +350,19 @@ export function ExportModal({
 
             <div className="flex gap-2.5">
               <button
+                type="button"
                 onClick={onClose}
                 className="flex-1 rounded-lg bg-[#1A1F2B] px-4 py-2.5 text-sm font-medium text-[#C6CEDB] transition-colors hover:bg-[#242B3B]"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={onStartExport}
                 disabled={photoCount === 0 || (!mp4Ok && !webmOk)}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 Iniciar
               </button>
             </div>
@@ -397,6 +388,7 @@ export function ExportModal({
               <span>{progress.percent}%</span>
             </div>
             <button
+              type="button"
               onClick={onCancelExport}
               className="mt-2 w-full rounded-lg border border-[#30384B] bg-[#1A1F2B] px-4 py-2.5 text-sm font-medium text-[#D8DEE9] transition-colors hover:bg-[#252C3E]"
             >
@@ -417,6 +409,7 @@ export function ExportModal({
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
               className="w-full rounded-lg bg-[#222838] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#2C3448]"
             >

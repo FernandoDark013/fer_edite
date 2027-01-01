@@ -103,8 +103,11 @@ export default function App() {
 
   const abortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const settingsSaveTimerRef = useRef<number | null>(null);
   const photosRef = useRef<PhotoItem[]>([]);
   photosRef.current = photos;
+  const settingsRef = useRef<ProjectSettings>(settings);
+  settingsRef.current = settings;
   const lastHistoryPushRef = useRef(0);
   const currentTimeRef = useRef(0);
 
@@ -129,42 +132,48 @@ export default function App() {
     setPast((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      setFuture((f) => [{ settings, photos }, ...f.slice(0, 19)]);
+      setFuture((f) => [{ settings: settingsRef.current, photos: photosRef.current }, ...f.slice(0, 19)]);
       setSettings(last.settings);
       setPhotos(last.photos);
       setSelectedIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, last.photos.length - 1))));
       showToast('Ação desfeita.', 'info');
       return prev.slice(0, -1);
     });
-  }, [settings, photos, showToast]);
+  }, [showToast]);
 
   const handleRedo = useCallback(() => {
     setFuture((prev) => {
       if (prev.length === 0) return prev;
       const next = prev[0];
-      setPast((p) => [...p.slice(-19), { settings, photos }]);
+      setPast((p) => [...p.slice(-19), { settings: settingsRef.current, photos: photosRef.current }]);
       setSettings(next.settings);
       setPhotos(next.photos);
       setSelectedIndex((idx) => Math.max(0, Math.min(idx, Math.max(0, next.photos.length - 1))));
       showToast('Ação refeita.', 'info');
       return prev.slice(1);
     });
-  }, [settings, photos, showToast]);
+  }, [showToast]);
 
-  // Persist user preferences (excluding large base64 dataUrls so quota never overflows)
+  // Debounced persistence of user preferences (avoids synchronous JSON/disk writes during slider drags)
   useEffect(() => {
-    try {
-      const slim: ProjectSettings = {
-        ...settings,
-        intro: { ...settings.intro, imageUrl: undefined },
-        outroImageUrl: undefined,
-        background: { ...settings.background, imageUrl: undefined },
-        watermark: { ...settings.watermark, imageUrl: undefined },
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
-    } catch {
-      // Ignore quota errors
-    }
+    if (settingsSaveTimerRef.current !== null) window.clearTimeout(settingsSaveTimerRef.current);
+    settingsSaveTimerRef.current = window.setTimeout(() => {
+      try {
+        const slim: ProjectSettings = {
+          ...settings,
+          intro: { ...settings.intro, imageUrl: undefined },
+          outroImageUrl: undefined,
+          background: { ...settings.background, imageUrl: undefined },
+          watermark: { ...settings.watermark, imageUrl: undefined },
+        };
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+      } catch {
+        // Ignore quota errors
+      }
+    }, 400);
+    return () => {
+      if (settingsSaveTimerRef.current !== null) window.clearTimeout(settingsSaveTimerRef.current);
+    };
   }, [settings]);
 
   // Keep decoded background/watermark/intro/outro HTMLImageElements in sync
@@ -210,6 +219,8 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (settingsSaveTimerRef.current !== null) window.clearTimeout(settingsSaveTimerRef.current);
       photosRef.current.forEach(revokePhotoUrls);
     };
   }, []);
@@ -266,11 +277,15 @@ export default function App() {
 
   const handleSettingsChange = useCallback(
     (patch: Partial<ProjectSettings>) => {
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, photosRef.current);
       setSettings((prev) => ({ ...prev, ...patch }));
     },
-    [pushHistory, settings, photos]
+    [pushHistory]
   );
+
+  const handleTimeChange = useCallback((t: number) => {
+    currentTimeRef.current = t;
+  }, []);
 
   const handleImportFiles = useCallback(
     async (files: File[], replace = false) => {
@@ -329,7 +344,7 @@ export default function App() {
 
   const handleUpdatePhotoDuration = useCallback(
     (index: number, durationOverride: number | undefined) => {
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, photosRef.current);
       setPhotos((prev) => {
         const firstPhotoIndex = prev.findIndex((item) => item.mediaType !== 'video');
         const target = prev[index];
@@ -347,29 +362,29 @@ export default function App() {
         });
       });
     },
-    [pushHistory, settings, photos]
+    [pushHistory]
   );
 
   const handleUpdatePhotoAdjustments = useCallback(
     (index: number, patch: Partial<PhotoAdjustments>) => {
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, photosRef.current);
       setPhotos((prev) =>
         prev.map((item, i) =>
           i === index ? { ...item, adjustments: { ...item.adjustments, ...patch } } : item
         )
       );
     },
-    [pushHistory, settings, photos]
+    [pushHistory]
   );
 
   const handleUpdateClipProps = useCallback(
     (index: number, patch: Partial<PhotoItem>) => {
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, photosRef.current);
       setPhotos((prev) =>
         prev.map((item, i) => (i === index ? { ...item, ...patch } : item))
       );
     },
-    [pushHistory, settings, photos]
+    [pushHistory]
   );
 
   const handleSplitClipAtTime = useCallback(
@@ -410,11 +425,11 @@ export default function App() {
 
   const handleDuplicatePhoto = useCallback(
     async (index: number) => {
-      const source = photos[index];
+      const source = photosRef.current[index];
       if (!source) return;
       try {
         const copy = await duplicatePhotoItem(source);
-        pushHistory(settings, photos);
+        pushHistory(settingsRef.current, photosRef.current);
         setPhotos((prev) => {
           const next = [...prev];
           next.splice(index + 1, 0, copy);
@@ -426,12 +441,12 @@ export default function App() {
         showToast('Falha ao duplicar clipe.', 'error');
       }
     },
-    [photos, settings, pushHistory, showToast]
+    [pushHistory, showToast]
   );
 
   const handleRemovePhoto = useCallback(
     (index: number) => {
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, photosRef.current);
       setPhotos((prev) => {
         const next = prev.filter((_, i) => i !== index);
         setSelectedIndex((curr) => {
@@ -444,13 +459,14 @@ export default function App() {
       });
       showToast('Foto removida.', 'info');
     },
-    [pushHistory, settings, photos, showToast]
+    [pushHistory, showToast]
   );
 
   const handleReorderPhotos = useCallback(
     (from: number, to: number) => {
-      if (from < 0 || to < 0 || from >= photos.length || to >= photos.length || from === to) return;
-      pushHistory(settings, photos);
+      const len = photosRef.current.length;
+      if (from < 0 || to < 0 || from >= len || to >= len || from === to) return;
+      pushHistory(settingsRef.current, photosRef.current);
       setPhotos((prev) => {
         const next = [...prev];
         const [moved] = next.splice(from, 1);
@@ -464,15 +480,16 @@ export default function App() {
         return curr;
       });
     },
-    [photos, settings, pushHistory]
+    [pushHistory]
   );
 
   const handleApplyColorToAll = useCallback(
     (index: number) => {
-      const src = photos[index];
-      if (!src || photos.length < 2) return;
+      const list = photosRef.current;
+      const src = list[index];
+      if (!src || list.length < 2) return;
       const adj = src.adjustments;
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, list);
       setPhotos((prev) =>
         prev.map((item) => ({
           ...item,
@@ -502,15 +519,16 @@ export default function App() {
       );
       showToast('Ajustes de cor aplicados a todos os clipes.', 'ok');
     },
-    [photos, settings, pushHistory, showToast]
+    [pushHistory, showToast]
   );
 
   const handleApplyFitToAll = useCallback(
     (index: number) => {
-      const src = photos[index];
-      if (!src || photos.length < 2) return;
+      const list = photosRef.current;
+      const src = list[index];
+      if (!src || list.length < 2) return;
       const { fitMode, focalPoint } = src.adjustments;
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, list);
       setPhotos((prev) =>
         prev.map((item) => ({
           ...item,
@@ -528,16 +546,17 @@ export default function App() {
         'ok'
       );
     },
-    [photos, settings, pushHistory, showToast]
+    [pushHistory, showToast]
   );
 
   const handleApplyTransitionToAll = useCallback(
     (index: number) => {
-      const src = photos[index];
-      if (!src || photos.length < 2) return;
+      const list = photosRef.current;
+      const src = list[index];
+      if (!src || list.length < 2) return;
       const tr = src.adjustments.transitionIn;
       const trDur = src.adjustments.transitionDuration;
-      pushHistory(settings, photos);
+      pushHistory(settingsRef.current, list);
       setPhotos((prev) =>
         prev.map((item) => ({
           ...item,
@@ -550,63 +569,67 @@ export default function App() {
       );
       showToast('Transição aplicada a todos os clipes.', 'ok');
     },
-    [photos, settings, pushHistory, showToast]
+    [pushHistory, showToast]
   );
 
   const handleReverseTimeline = useCallback(() => {
-    if (photos.length < 2) return;
-    pushHistory(settings, photos);
+    const list = photosRef.current;
+    if (list.length < 2) return;
+    pushHistory(settingsRef.current, list);
     setPhotos((prev) => [...prev].reverse());
-    setSelectedIndex((curr) => photos.length - 1 - curr);
+    setSelectedIndex((curr) => list.length - 1 - curr);
     showToast('Ordem dos clipes invertida.', 'ok');
-  }, [photos, settings, pushHistory, showToast]);
+  }, [pushHistory, showToast]);
 
   const handleClearAll = useCallback(() => {
-    pushHistory(settings, photos);
+    pushHistory(settingsRef.current, photosRef.current);
     setPhotos([]);
     setSelectedIndex(0);
     void clearLastProject();
     showToast('Timeline limpa e projeto salvo removido.', 'info');
-  }, [pushHistory, settings, photos, showToast]);
+  }, [pushHistory, showToast]);
 
   const handleUploadBgImage = useCallback(
     async (file: File) => {
       try {
         const dataUrl = await fileToDataUrl(file, 1440);
-        handleSettingsChange({ background: { ...settings.background, mode: 'image', imageUrl: dataUrl } });
+        const cur = settingsRef.current;
+        handleSettingsChange({ background: { ...cur.background, mode: 'image', imageUrl: dataUrl } });
         showToast('Fundo personalizado aplicado.', 'ok');
       } catch {
         showToast('Falha ao carregar imagem de fundo.', 'error');
       }
     },
-    [settings.background, handleSettingsChange, showToast]
+    [handleSettingsChange, showToast]
   );
 
   const handleUploadWatermark = useCallback(
     async (file: File) => {
       try {
         const dataUrl = await fileToDataUrl(file, 640);
-        handleSettingsChange({ watermark: { ...settings.watermark, enabled: true, imageUrl: dataUrl } });
+        const cur = settingsRef.current;
+        handleSettingsChange({ watermark: { ...cur.watermark, enabled: true, imageUrl: dataUrl } });
         showToast('Logo PNG aplicada.', 'ok');
       } catch {
         showToast('Falha ao carregar logo.', 'error');
       }
     },
-    [settings.watermark, handleSettingsChange, showToast]
+    [handleSettingsChange, showToast]
   );
 
   const handleUploadIntroImage = useCallback(
     async (file: File) => {
       try {
         const dataUrl = await fileToDataUrl(file, 1440);
+        const cur = settingsRef.current;
         handleSettingsChange({
           intro: {
-            ...settings.intro,
+            ...cur.intro,
             enabled: true,
             imageUrl: dataUrl,
-            imageFit: settings.intro.imageFit ?? 'cover',
-            imageOpacity: settings.intro.imageOpacity ?? 100,
-            showTextOverImage: settings.intro.showTextOverImage ?? true,
+            imageFit: cur.intro.imageFit ?? 'cover',
+            imageOpacity: cur.intro.imageOpacity ?? 100,
+            showTextOverImage: cur.intro.showTextOverImage ?? true,
           },
         });
         showToast('Imagem da intro aplicada.', 'ok');
@@ -614,32 +637,27 @@ export default function App() {
         showToast('Falha ao carregar imagem da intro.', 'error');
       }
     },
-    [settings.intro, handleSettingsChange, showToast]
+    [handleSettingsChange, showToast]
   );
 
   const handleUploadOutroImage = useCallback(
     async (file: File) => {
       try {
         const dataUrl = await fileToDataUrl(file, 1440);
+        const cur = settingsRef.current;
         handleSettingsChange({
           showOutro: true,
           outroImageUrl: dataUrl,
-          outroImageFit: settings.outroImageFit ?? 'cover',
-          outroImageOpacity: settings.outroImageOpacity ?? 100,
-          outroShowTextOverImage: settings.outroShowTextOverImage ?? true,
+          outroImageFit: cur.outroImageFit ?? 'cover',
+          outroImageOpacity: cur.outroImageOpacity ?? 100,
+          outroShowTextOverImage: cur.outroShowTextOverImage ?? true,
         });
         showToast('Imagem final aplicada.', 'ok');
       } catch {
         showToast('Falha ao carregar imagem final.', 'error');
       }
     },
-    [
-      settings.outroImageFit,
-      settings.outroImageOpacity,
-      settings.outroShowTextOverImage,
-      handleSettingsChange,
-      showToast,
-    ]
+    [handleSettingsChange, showToast]
   );
 
   const handleUploadAudio = useCallback(
@@ -835,7 +853,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col bg-[#0B0D12] text-[#E6E9F0]">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-8 border-b border-[#1F2431] bg-[#0B0D12] px-5">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-6 border-b border-[#1F2431] bg-[#0B0D12] px-4">
         <a
           href="#editor"
           onClick={(e) => e.preventDefault()}
@@ -891,9 +909,7 @@ export default function App() {
         onRemoveAudio={handleRemoveAudio}
         onSyncPhotosToAudio={handleSyncPhotosToAudio}
         onSyncPhotosToBeats={handleSyncPhotosToBeats}
-        onTimeChange={(t) => {
-          currentTimeRef.current = t;
-        }}
+        onTimeChange={handleTimeChange}
         onSaveProject={handleSaveProject}
         onOpenProject={handleOpenProject}
         onCaptureSnapshot={handleCaptureSnapshot}

@@ -14,7 +14,17 @@ export type VisualStyle =
   | 'neonframe'
   | 'collage'
   | 'mirror'
-  | 'hourglass2027';
+  | 'hourglass2027'
+  | 'kenburns'
+  | 'glasscard'
+  | 'storyframe'
+  | 'gallery'
+  | 'parallax'
+  | 'lightglow'
+  | 'morph'
+  | 'grid3'
+  | 'grid2x2'
+  | 'grid6';
 
 export type AspectRatio = '9:16' | '1:1' | '16:9';
 
@@ -114,7 +124,8 @@ export type EffectId =
   | 'grain'
   | 'lightleak'
   | 'tiktok'
-  | 'newyear2027';
+  | 'newyear2027'
+  | 'aquarium';
 
 export type BackgroundMode = 'palette' | 'solid' | 'gradient' | 'animated' | 'image';
 

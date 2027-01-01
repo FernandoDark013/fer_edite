@@ -21,6 +21,8 @@ function clamp255(v: number): number {
 // ==================== FILM NOISE TILE CACHE ====================
 
 let grainTileCanvas: HTMLCanvasElement | null = null;
+const grainPatternCache = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>();
+
 function getGrainTile(): HTMLCanvasElement {
   if (grainTileCanvas) return grainTileCanvas;
   const c = document.createElement('canvas');
@@ -41,6 +43,21 @@ function getGrainTile(): HTMLCanvasElement {
   }
   grainTileCanvas = c;
   return c;
+}
+
+// Precomputed 256-entry luminance curve LUTs to avoid Math.pow inside hot per-pixel loops
+const SHADOW_MASK_LUT = new Float32Array(256);
+const HIGHLIGHT_MASK_LUT = new Float32Array(256);
+const GRADE_SHADOW_LUT = new Float32Array(256);
+const GRADE_MID_LUT = new Float32Array(256);
+
+for (let i = 0; i < 256; i++) {
+  const l = i / 255;
+  const inv = 1 - l;
+  SHADOW_MASK_LUT[i] = Math.pow(inv, 1.8);
+  HIGHLIGHT_MASK_LUT[i] = Math.pow(l, 1.8);
+  GRADE_SHADOW_LUT[i] = inv * inv;
+  GRADE_MID_LUT[i] = Math.max(0, 1 - Math.abs(l - 0.5) * 2.2);
 }
 
 // ==================== PER-CLIP PIXEL ADJUSTMENTS ====================
@@ -158,45 +175,44 @@ function applyPixelAdjustmentsToImageData(
       b = oB + (fb - oB) * fi;
     }
 
-    // 2. Shadows & Highlights (smooth luminance masks)
-    if (shadows !== 0 || highlights !== 0) {
-      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    // 2. Shadows & Highlights (precomputed LUT luminance masks)
+    const needShadowsHighlights = shadows !== 0 || highlights !== 0;
+    const needGrade = gShad !== 0 || gMid !== 0 || gHigh !== 0;
+    if (needShadowsHighlights || needGrade) {
+      const lumIdx = clamp255(0.299 * r + 0.587 * g + 0.114 * b) | 0;
       if (shadows !== 0) {
-        const sMask = Math.pow(1 - l, 1.8);
-        const shift = shadows * 58 * sMask;
+        const shift = shadows * 58 * SHADOW_MASK_LUT[lumIdx];
         r += shift;
         g += shift;
         b += shift;
       }
       if (highlights !== 0) {
-        const hMask = Math.pow(l, 1.8);
-        const shift = highlights * 58 * hMask;
+        const shift = highlights * 58 * HIGHLIGHT_MASK_LUT[lumIdx];
         r += shift;
         g += shift;
         b += shift;
       }
-    }
 
-    // 2b. 3-way cinematic Color Grading (Shadows / Midtones / Highlights balance)
-    if (gShad !== 0 || gMid !== 0 || gHigh !== 0) {
-      const l = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-      if (gShad !== 0) {
-        const wS = Math.pow(1 - l, 2.0);
-        r += gShad * 28 * wS;
-        g -= gShad * 6 * wS;
-        b -= gShad * 30 * wS;
-      }
-      if (gMid !== 0) {
-        const wM = Math.max(0, 1 - Math.abs(l - 0.5) * 2.2);
-        r += gMid * 24 * wM;
-        g += gMid * 6 * wM;
-        b -= gMid * 24 * wM;
-      }
-      if (gHigh !== 0) {
-        const wH = Math.pow(l, 1.8);
-        r += gHigh * 30 * wH;
-        g += gHigh * 12 * wH;
-        b -= gHigh * 28 * wH;
+      // 2b. 3-way cinematic Color Grading (Shadows / Midtones / Highlights balance)
+      if (needGrade) {
+        if (gShad !== 0) {
+          const wS = GRADE_SHADOW_LUT[lumIdx];
+          r += gShad * 28 * wS;
+          g -= gShad * 6 * wS;
+          b -= gShad * 30 * wS;
+        }
+        if (gMid !== 0) {
+          const wM = GRADE_MID_LUT[lumIdx];
+          r += gMid * 24 * wM;
+          g += gMid * 6 * wM;
+          b -= gMid * 24 * wM;
+        }
+        if (gHigh !== 0) {
+          const wH = HIGHLIGHT_MASK_LUT[lumIdx];
+          r += gHigh * 30 * wH;
+          g += gHigh * 12 * wH;
+          b -= gHigh * 28 * wH;
+        }
       }
     }
 
@@ -254,8 +270,8 @@ export function getPixelAdjustedSource(
 ): CanvasImageSource {
   if (!needsPixelAdjustmentPass(adj)) return source;
 
-  // Cap processing dimensions for live responsiveness
-  const maxDim = isVideo ? 640 : 960;
+  // Cap processing dimensions for live responsiveness while preserving crisp detail
+  const maxDim = isVideo ? 720 : 1440;
   const scale = Math.max(srcW, srcH) > maxDim ? maxDim / Math.max(srcW, srcH) : 1;
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
@@ -265,7 +281,11 @@ export function getPixelAdjustedSource(
     : `${cacheId}|${w}x${h}|${adj.filter}|${adj.filterIntensity ?? 100}|${adj.vibrance ?? 0}|${adj.shadows ?? 0}|${adj.highlights ?? 0}|${adj.sharpen ?? 0}|${adj.gradeShadowsTint ?? 0}|${adj.gradeMidtonesWarmth ?? 0}|${adj.gradeHighlightsTint ?? 0}`;
 
   if (key && clipFxCache.has(key)) {
-    return clipFxCache.get(key)!;
+    const cached = clipFxCache.get(key)!;
+    // Refresh true LRU order
+    clipFxCache.delete(key);
+    clipFxCache.set(key, cached);
+    return cached;
   }
 
   let out: HTMLCanvasElement;
@@ -519,15 +539,18 @@ export function applyProEffectsPostPass(
     }
   }
 
-  // 7. Film Grain / Noise (tiled animated noise overlay)
+  // 7. Film Grain / Noise (cached tiled animated noise overlay)
   if (fx.grain > 0) {
-    const tile = getGrainTile();
     const ox = Math.floor((t * 137) % 256);
     const oy = Math.floor((t * 211) % 256);
     ctx.save();
     ctx.globalCompositeOperation = 'overlay';
     ctx.globalAlpha = Math.min(0.45, (fx.grain / 100) * 0.42);
-    const pat = ctx.createPattern(tile, 'repeat');
+    let pat = grainPatternCache.get(ctx);
+    if (pat === undefined) {
+      pat = ctx.createPattern(getGrainTile(), 'repeat');
+      grainPatternCache.set(ctx, pat);
+    }
     if (pat) {
       ctx.translate(-ox, -oy);
       ctx.fillStyle = pat;

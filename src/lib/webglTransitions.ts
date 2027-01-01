@@ -238,13 +238,48 @@ void main() {
     return;
   }
 
-  // 17: morph / warp
+  // 17: morph / silky fluid melt
   if (uType == 17) {
-    float wA = sin(uv.y * 12.0 + p * 6.0) * 0.045 * mid;
-    float wB = cos(uv.x * 10.0 - p * 6.0) * 0.045 * mid;
-    vec4 a = sampleClamped(uFrom, uv + vec2(wA, wB));
-    vec4 b = sampleClamped(uTo, uv - vec2(wA, wB));
-    gl_FragColor = mix(a, b, p);
+    float e = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
+    float bell = sin(e * 3.14159265);
+    float softMid = bell * bell;
+
+    // Very gentle low-frequency silk flow (no harsh ripples)
+    float waveAmt = softMid * 0.022;
+    float nx = sin(uv.y * 3.8 + e * 2.4) * 0.7 + sin(uv.y * 7.2 - uv.x * 2.8 + e * 3.2) * 0.3;
+    float ny = cos(uv.x * 3.4 - e * 2.2) * 0.7 + cos(uv.x * 6.8 + uv.y * 2.6 - e * 3.0) * 0.3;
+    vec2 flow = vec2(nx, ny) * waveAmt;
+
+    // Subtle slow breathing zoom
+    vec2 centered = uv - 0.5;
+    float zoomA = 1.0 - e * 0.026;
+    float zoomB = 1.0 + (1.0 - e) * 0.026;
+    vec2 uvA = centered * zoomA + 0.5 + flow * e;
+    vec2 uvB = centered * zoomB + 0.5 - flow * (1.0 - e);
+
+    // Ultra-soft 5-tap micro-softening only at peak transformation
+    vec2 softOff = vec2(0.0022 * softMid / max(0.5, uAspect), 0.0022 * softMid);
+    vec4 a = (
+      sampleClamped(uFrom, uvA) * 0.52 +
+      sampleClamped(uFrom, uvA + vec2(softOff.x, 0.0)) * 0.12 +
+      sampleClamped(uFrom, uvA - vec2(softOff.x, 0.0)) * 0.12 +
+      sampleClamped(uFrom, uvA + vec2(0.0, softOff.y)) * 0.12 +
+      sampleClamped(uFrom, uvA - vec2(0.0, softOff.y)) * 0.12
+    );
+    vec4 b = (
+      sampleClamped(uTo, uvB) * 0.52 +
+      sampleClamped(uTo, uvB + vec2(softOff.x, 0.0)) * 0.12 +
+      sampleClamped(uTo, uvB - vec2(softOff.x, 0.0)) * 0.12 +
+      sampleClamped(uTo, uvB + vec2(0.0, softOff.y)) * 0.12 +
+      sampleClamped(uTo, uvB - vec2(0.0, softOff.y)) * 0.12
+    );
+
+    // Gentle luminance-guided dissolve so lights & shadows flow smoothly
+    float lumA = dot(a.rgb, vec3(0.299, 0.587, 0.114));
+    float lumB = dot(b.rgb, vec3(0.299, 0.587, 0.114));
+    float blendField = (lumA - lumB) * 0.08 * softMid + (nx * 0.025 * softMid);
+    float mask = clamp(smoothstep(0.0, 1.0, e + blendField), 0.0, 1.0);
+    gl_FragColor = mix(a, b, mask);
     return;
   }
 

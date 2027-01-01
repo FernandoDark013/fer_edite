@@ -70,7 +70,7 @@ interface TrimDragState {
   speed: number;
 }
 
-export function ProTimeline({
+export const ProTimeline = React.memo(function ProTimeline({
   photos,
   selectedIndex,
   settings,
@@ -124,9 +124,19 @@ export function ProTimeline({
     return groups;
   }, []);
 
-  const videoCount = photos.filter((p) => p.mediaType === 'video').length;
-  const imageCount = photos.length - videoCount;
-  const hasCaptions = photos.some((p) => p.caption.trim().length > 0);
+  const { videoCount, imageCount, hasCaptions } = useMemo(() => {
+    let videos = 0;
+    let captions = false;
+    for (const p of photos) {
+      if (p.mediaType === 'video') videos++;
+      if (!captions && p.caption.trim().length > 0) captions = true;
+    }
+    return {
+      videoCount: videos,
+      imageCount: photos.length - videos,
+      hasCaptions: captions,
+    };
+  }, [photos]);
 
   const effectiveTotal = Math.max(totalDuration, 1);
   const trackWidthPx = Math.max(640, Math.ceil(effectiveTotal * pxPerSec) + 96);
@@ -266,7 +276,7 @@ export function ProTimeline({
   return (
     <div className="shrink-0 border-t border-[#1F2431] bg-[#10131A]">
       {/* Timeline Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1A1F2B] px-3 py-1.5 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1A1F2B] px-3 py-1 sm:px-4">
         <div className="flex items-center gap-2 text-xs text-[#9DA7B8]">
           <span className="font-medium text-[#D8DEE9]">Timeline</span>
           <span aria-hidden="true" className="text-[#475063]">·</span>
@@ -386,25 +396,25 @@ export function ProTimeline({
       </div>
 
       {/* Multi-track grid */}
-      <div className="flex max-h-[210px] overflow-hidden">
+      <div className="flex max-h-[144px] overflow-hidden">
         {/* Sticky track labels */}
         <div
           className="hidden shrink-0 flex-col border-r border-[#1F2431] bg-[#0D1016] text-[10px] font-medium text-[#7F899D] sm:flex"
           style={{ width: LABEL_COL_W }}
         >
-          <div className="h-6 border-b border-[#1A1F2B]" />
-          <div className="flex h-[68px] items-center gap-1.5 border-b border-[#1A1F2B] px-2.5 text-[#C6CEDB]">
+          <div className="h-5 border-b border-[#1A1F2B]" />
+          <div className="flex h-[50px] items-center gap-1.5 border-b border-[#1A1F2B] px-2.5 text-[#C6CEDB]">
             <Film className="h-3 w-3 shrink-0 text-cyan-400" />
             <span className="truncate">Mídia</span>
           </div>
           {hasCaptions && (
-            <div className="flex h-7 items-center gap-1.5 border-b border-[#1A1F2B] px-2.5">
+            <div className="flex h-6 items-center gap-1.5 border-b border-[#1A1F2B] px-2.5">
               <Type className="h-3 w-3 shrink-0 text-amber-300" />
               <span className="truncate">Legendas</span>
             </div>
           )}
           {audioTrack && (
-            <div className="flex h-9 items-center gap-1.5 px-2.5">
+            <div className="flex h-7 items-center gap-1.5 px-2.5">
               <Music className="h-3 w-3 shrink-0 text-emerald-400" />
               <span className="truncate">Áudio</span>
             </div>
@@ -431,7 +441,7 @@ export function ProTimeline({
               onPointerUp={handleRulerPointerUp}
               onPointerCancel={handleRulerPointerUp}
               title="Clique ou arraste para posicionar o cursor"
-              className="relative h-6 cursor-ew-resize select-none border-b border-[#1F2431] bg-[#0E1118]"
+              className="relative h-5 cursor-ew-resize select-none border-b border-[#1F2431] bg-[#0E1118]"
             >
               {ticks.map((sec) => {
                 const left = sec * pxPerSec;
@@ -451,7 +461,7 @@ export function ProTimeline({
             </div>
 
             {/* Track 1: Media clips (proportional width + drag reorder + trim/resize handles) */}
-            <div className="relative h-[68px] border-b border-[#1A1F2B]">
+            <div className="relative h-[50px] border-b border-[#1A1F2B]">
               {photos.length === 0 ? (
                 <div className="flex h-full items-center px-4 text-xs text-[#6B7589]">
                   Arraste fotos ou vídeos para iniciar a edição
@@ -627,7 +637,7 @@ export function ProTimeline({
 
             {/* Track 2: Caption markers */}
             {hasCaptions && (
-              <div className="relative h-7 border-b border-[#1A1F2B] bg-[#0C0F16]">
+              <div className="relative h-6 border-b border-[#1A1F2B] bg-[#0C0F16]">
                 {segments.map((seg) => {
                   const photo = photos[seg.photoIndex];
                   const text = photo?.caption.trim();
@@ -660,7 +670,7 @@ export function ProTimeline({
                 onPointerMove={handleRulerPointerMove}
                 onPointerUp={handleRulerPointerUp}
                 onPointerCancel={handleRulerPointerUp}
-                className="relative flex h-9 cursor-ew-resize items-end gap-[2px] overflow-hidden bg-[#0A0D13] px-0.5 py-1"
+                className="relative flex h-7 cursor-ew-resize items-end gap-[2px] overflow-hidden bg-[#0A0D13] px-0.5 py-0.5"
                 style={{ width: Math.max(120, effectiveTotal * pxPerSec) }}
               >
                 {audioBars.map((val, idx) => {
@@ -848,4 +858,4 @@ export function ProTimeline({
       )}
     </div>
   );
-}
+});

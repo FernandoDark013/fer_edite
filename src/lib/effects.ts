@@ -172,6 +172,173 @@ const MUSIC_SEEDS = Array.from({ length: 12 }, (_, i) => ({
   alpha: 0.5 + seededRandom(i * 71 + 7) * 0.35,
 }));
 
+interface AquariumFishSpec {
+  bodyA: string;
+  bodyB: string;
+  fin: string;
+  stripe?: string;
+}
+
+const AQUARIUM_FISH_SPECIES: readonly AquariumFishSpec[] = [
+  { bodyA: '#ff6b1a', bodyB: '#ff9f43', fin: '#ffd166', stripe: '#fff7ed' }, // Clownfish
+  { bodyA: '#1d4ed8', bodyB: '#0ea5e9', fin: '#facc15', stripe: '#0f172a' }, // Blue Tang
+  { bodyA: '#ec4899', bodyB: '#fb7185', fin: '#fbcfe8', stripe: '#fdf2f8' }, // Coral Angelfish
+  { bodyA: '#f59e0b', bodyB: '#fde047', fin: '#fef9c3' }, // Golden Butterflyfish
+  { bodyA: '#06b6d4', bodyB: '#38bdf8', fin: '#67e8f9', stripe: '#f43f5e' }, // Neon Tetra
+  { bodyA: '#8b5cf6', bodyB: '#c084fc', fin: '#f472b6' }, // Violet Betta
+  { bodyA: '#10b981', bodyB: '#34d399', fin: '#a7f3d0', stripe: '#fef08a' }, // Emerald Reef
+  { bodyA: '#ef4444', bodyB: '#fb923c', fin: '#fde68a', stripe: '#ffffff' }, // Koi
+];
+
+const AQUARIUM_FISH_SEEDS = Array.from({ length: 9 }, (_, i) => {
+  const dir = i % 2 === 0 ? 1 : -1;
+  const depth = i < 3 ? 0 : i < 6 ? 1 : 2;
+  const sizeBase = depth === 0 ? 17 : depth === 1 ? 23 : 29;
+  return {
+    species: AQUARIUM_FISH_SPECIES[i % AQUARIUM_FISH_SPECIES.length],
+    dir,
+    x0: seededRandom(i * 79 + 1),
+    y0: 0.14 + seededRandom(i * 79 + 2) * 0.68,
+    speedX: (depth === 0 ? 0.048 : depth === 1 ? 0.068 : 0.088) + seededRandom(i * 79 + 3) * 0.032,
+    waveAmp: 0.022 + seededRandom(i * 79 + 4) * 0.032,
+    waveFreq: 0.75 + seededRandom(i * 79 + 5) * 0.65,
+    swimFreq: 7.5 + seededRandom(i * 79 + 6) * 4.5,
+    phase: seededRandom(i * 79 + 7) * Math.PI * 2,
+    size: sizeBase + seededRandom(i * 79 + 8) * 7,
+    alpha: depth === 0 ? 0.68 : depth === 1 ? 0.86 : 0.96,
+  };
+});
+
+const AQUARIUM_PLANT_SEEDS = [
+  { x: 0.05, h: 0.24, w: 12, color: '#059669', phase: 0.2 },
+  { x: 0.09, h: 0.31, w: 14, color: '#10b981', phase: 1.4 },
+  { x: 0.14, h: 0.19, w: 10, color: '#0d9488', phase: 2.3 },
+  { x: 0.86, h: 0.2, w: 10, color: '#0d9488', phase: 0.9 },
+  { x: 0.91, h: 0.32, w: 15, color: '#10b981', phase: 2.1 },
+  { x: 0.96, h: 0.25, w: 12, color: '#047857', phase: 3.4 },
+] as const;
+
+const AQUARIUM_BUBBLE_SEEDS = Array.from({ length: 22 }, (_, i) => ({
+  x0: (i < 7 ? 0.06 + seededRandom(i * 83 + 1) * 0.12 : i < 14 ? 0.82 + seededRandom(i * 83 + 1) * 0.12 : 0.12 + seededRandom(i * 83 + 1) * 0.76),
+  y0: seededRandom(i * 83 + 2),
+  speedY: 0.11 + seededRandom(i * 83 + 3) * 0.12,
+  swayAmp: 0.008 + seededRandom(i * 83 + 4) * 0.015,
+  swayFreq: 2.0 + seededRandom(i * 83 + 5) * 2.2,
+  phase: seededRandom(i * 83 + 6) * Math.PI * 2,
+  size: 2.5 + seededRandom(i * 83 + 7) * 5.8,
+  alpha: 0.38 + seededRandom(i * 83 + 8) * 0.42,
+}));
+
+function drawAquariumFish(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  dir: number,
+  tilt: number,
+  wag: number,
+  spec: AquariumFishSpec,
+  alpha: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  ctx.scale(dir, 1);
+  ctx.globalAlpha = alpha;
+
+  const bodyLen = size * 1.15;
+  const bodyH = size * 0.62;
+
+  // Tail fin (animated wag)
+  const tailSwing = wag * size * 0.26;
+  ctx.fillStyle = spec.fin;
+  ctx.beginPath();
+  ctx.moveTo(-bodyLen * 0.42, 0);
+  ctx.quadraticCurveTo(-bodyLen * 0.75, -bodyH * 0.5 + tailSwing * 0.6, -bodyLen * 0.96, -bodyH * 0.68 + tailSwing);
+  ctx.quadraticCurveTo(-bodyLen * 0.78, tailSwing * 0.4, -bodyLen * 0.96, bodyH * 0.68 + tailSwing);
+  ctx.quadraticCurveTo(-bodyLen * 0.75, bodyH * 0.5 + tailSwing * 0.6, -bodyLen * 0.42, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Dorsal fin
+  ctx.fillStyle = spec.fin;
+  ctx.globalAlpha = alpha * 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-bodyLen * 0.22, -bodyH * 0.42);
+  ctx.quadraticCurveTo(-bodyLen * 0.02, -bodyH * 0.98 + tailSwing * 0.2, bodyLen * 0.22, -bodyH * 0.44);
+  ctx.closePath();
+  ctx.fill();
+
+  // Ventral fin
+  ctx.beginPath();
+  ctx.moveTo(-bodyLen * 0.16, bodyH * 0.36);
+  ctx.quadraticCurveTo(-bodyLen * 0.04, bodyH * 0.78, bodyLen * 0.1, bodyH * 0.38);
+  ctx.closePath();
+  ctx.fill();
+
+  // Main body gradient
+  ctx.globalAlpha = alpha;
+  const bodyGrad = ctx.createLinearGradient(-bodyLen * 0.45, -bodyH * 0.5, bodyLen * 0.5, bodyH * 0.5);
+  bodyGrad.addColorStop(0, spec.bodyA);
+  bodyGrad.addColorStop(1, spec.bodyB);
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.moveTo(bodyLen * 0.56, 0);
+  ctx.bezierCurveTo(bodyLen * 0.44, -bodyH * 0.62, -bodyLen * 0.24, -bodyH * 0.66, -bodyLen * 0.5, 0);
+  ctx.bezierCurveTo(-bodyLen * 0.24, bodyH * 0.66, bodyLen * 0.44, bodyH * 0.62, bodyLen * 0.56, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Decorative stripes clipped inside body
+  if (spec.stripe) {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = spec.stripe;
+    ctx.globalAlpha = alpha * 0.78;
+    ctx.beginPath();
+    ctx.ellipse(bodyLen * 0.02, 0, bodyLen * 0.1, bodyH * 0.72, 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(-bodyLen * 0.24, 0, bodyLen * 0.065, bodyH * 0.62, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Glossy top rim highlight
+  ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+  ctx.lineWidth = Math.max(0.8, size * 0.055);
+  ctx.beginPath();
+  ctx.arc(bodyLen * 0.02, bodyH * 0.08, bodyH * 0.48, -Math.PI * 0.72, -Math.PI * 0.18);
+  ctx.stroke();
+
+  // Tiny pectoral fin fluttering
+  ctx.save();
+  ctx.translate(bodyLen * 0.06, bodyH * 0.12);
+  ctx.rotate(-0.35 + wag * 0.35);
+  ctx.fillStyle = spec.fin;
+  ctx.globalAlpha = alpha * 0.65;
+  ctx.beginPath();
+  ctx.ellipse(-size * 0.14, 0, size * 0.17, size * 0.085, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Eye with specular dot
+  const eyeX = bodyLen * 0.28;
+  const eyeY = -bodyH * 0.11;
+  const eyeR = Math.max(1.5, size * 0.11);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#090d16';
+  ctx.beginPath();
+  ctx.arc(eyeX, eyeY, eyeR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(eyeX + eyeR * 0.3, eyeY - eyeR * 0.3, Math.max(0.7, eyeR * 0.36), 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 export function drawEffectsLayer(
   ctx: CanvasRenderingContext2D,
   effects: Set<EffectId>,
@@ -220,6 +387,38 @@ export function drawEffectsLayer(
       ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+    if (effects.has('aquarium')) {
+      ctx.save();
+      // Subtle translucent aquatic water tint
+      const waterGrad = ctx.createLinearGradient(0, 0, 0, height);
+      waterGrad.addColorStop(0, 'rgba(6, 182, 212, 0.20)');
+      waterGrad.addColorStop(0.55, 'rgba(8, 145, 178, 0.10)');
+      waterGrad.addColorStop(1, 'rgba(13, 148, 136, 0.22)');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(0, 0, width, height);
+
+      // Sweeping underwater sun caustic shafts from the top
+      ctx.globalCompositeOperation = 'screen';
+      for (let i = 0; i < 4; i++) {
+        const baseX = width * (0.14 + i * 0.24) + Math.sin(t * (0.45 + i * 0.12) + i * 1.7) * width * 0.06;
+        const topW = width * 0.07;
+        const botW = width * 0.19;
+        const slant = Math.sin(t * 0.35 + i) * width * 0.08;
+        const rayGrad = ctx.createLinearGradient(baseX, 0, baseX + slant, height * 0.85);
+        rayGrad.addColorStop(0, 'rgba(103, 232, 249, 0.20)');
+        rayGrad.addColorStop(0.6, 'rgba(56, 189, 248, 0.07)');
+        rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = rayGrad;
+        ctx.beginPath();
+        ctx.moveTo(baseX - topW / 2, 0);
+        ctx.lineTo(baseX + topW / 2, 0);
+        ctx.lineTo(baseX + slant + botW / 2, height * 0.85);
+        ctx.lineTo(baseX + slant - botW / 2, height * 0.85);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
     return;
@@ -1012,6 +1211,98 @@ export function drawEffectsLayer(
       ctx.quadraticCurveTo(sx - sz * 0.18, sy + sz * 0.18, sx - sz, sy);
       ctx.quadraticCurveTo(sx - sz * 0.18, sy - sz * 0.18, sx, sy - sz);
       ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  if (effects.has('aquarium')) {
+    ctx.save();
+
+    // Subtle glass shimmer along top surface
+    const surfaceGrad = ctx.createLinearGradient(0, 0, 0, Math.max(18, 42 * s));
+    surfaceGrad.addColorStop(0, 'rgba(165, 243, 252, 0.26)');
+    surfaceGrad.addColorStop(1, 'rgba(165, 243, 252, 0)');
+    ctx.fillStyle = surfaceGrad;
+    ctx.fillRect(0, 0, width, Math.max(18, 42 * s));
+
+    // Gently swaying aquatic plants at bottom left & right
+    for (const pl of AQUARIUM_PLANT_SEEDS) {
+      const baseX = pl.x * width;
+      const baseY = height + 4 * s;
+      const plantH = pl.h * height;
+      const sway1 = Math.sin(t * 1.45 + pl.phase) * 18 * s;
+      const sway2 = Math.sin(t * 1.9 + pl.phase + 0.8) * 28 * s;
+      const halfW = pl.w * s * 0.5;
+      ctx.globalAlpha = 0.78;
+      ctx.fillStyle = pl.color;
+      ctx.beginPath();
+      ctx.moveTo(baseX - halfW, baseY);
+      ctx.bezierCurveTo(
+        baseX - halfW * 0.6 + sway1,
+        baseY - plantH * 0.42,
+        baseX - halfW * 0.2 + sway2,
+        baseY - plantH * 0.78,
+        baseX + sway2,
+        baseY - plantH
+      );
+      ctx.bezierCurveTo(
+        baseX + halfW * 0.35 + sway2,
+        baseY - plantH * 0.74,
+        baseX + halfW * 0.8 + sway1,
+        baseY - plantH * 0.38,
+        baseX + halfW,
+        baseY
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Rising air bubbles with specular highlights
+    for (const b of AQUARIUM_BUBBLE_SEEDS) {
+      const progress = (t * b.speedY + b.y0) % 1;
+      const y = height + 16 * s - progress * (height + 32 * s);
+      const x = b.x0 * width + Math.sin(t * b.swayFreq + b.phase) * width * b.swayAmp;
+      const r = b.size * s;
+      const edgeFade = Math.min(1, progress * 6, (1 - progress) * 5);
+
+      ctx.globalAlpha = b.alpha * edgeFade;
+      ctx.strokeStyle = 'rgba(207, 250, 254, 0.9)';
+      ctx.lineWidth = Math.max(0.8, 1.15 * s);
+      ctx.fillStyle = 'rgba(165, 243, 252, 0.16)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(x - r * 0.32, y - r * 0.32, Math.max(0.7, r * 0.26), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Colorful swimming tropical fish (layered depth, articulated fins & wagging tail)
+    for (const fish of AQUARIUM_FISH_SEEDS) {
+      const margin = fish.size * 2.2 * s;
+      const span = width + margin * 2;
+      const progress = (t * fish.speedX + fish.x0) % 1;
+      const x = fish.dir > 0 ? -margin + progress * span : width + margin - progress * span;
+      const wavePhase = t * fish.waveFreq + fish.phase;
+      const y = fish.y0 * height + Math.sin(wavePhase) * height * fish.waveAmp;
+      const tilt = Math.cos(wavePhase) * 0.14;
+      const wag = Math.sin(t * fish.swimFreq + fish.phase);
+
+      drawAquariumFish(
+        ctx,
+        x,
+        y,
+        fish.size * s,
+        fish.dir,
+        tilt,
+        wag,
+        fish.species,
+        fish.alpha
+      );
     }
 
     ctx.restore();
